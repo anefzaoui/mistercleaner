@@ -99,3 +99,39 @@ name = "WSearch"
 on = "disabled"
 off = "automatic-delayed"
 also-off = ["automatic"]
+
+[[tweak]]
+id = "services-printing"
+name = "Turn off printing"
+does = "The service that passes documents to printers no longer starts."
+loses = "You can no longer print or fax, and Windows no longer shows your printers."
+warning = "Nothing can be printed from this PC, and your printers are gone from Windows until you switch this back. Only for a PC that never prints."
+page = "services"
+group = "Services"
+words = ["Print Spooler", "printer", "PDF"]
+kind = "confirm"
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 7601, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/hh125927(v=ws.10)" },
+    { from = 9600, to = 19043, proof = "to check: no page of Microsoft's says how it starts there" },
+    { from = 19044, to = 19045, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services" },
+    { from = 19044, to = 19045, editions = ["home", "pro", "education"], proof = "to check: Microsoft's table is of the Enterprise edition" },
+    { from = 22000, to = 26200, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services" },
+    { from = 22000, to = 26200, editions = ["home", "pro", "education"], proof = "to check: Microsoft's table is of the Enterprise edition" },
+    { from = 26300, proof = "to check: Microsoft's page is older than this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/hh125927(v=ws.10)", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas/blob/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Toggles/Services/Printing.ps1", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer/blob/061cb20b92e3fd688231886723d1e5ea80c2e7bb/Optimizer/OptimizeHelper.cs", licence = "facts" },
+    { url = "https://github.com/itsfatduck/optimizerDuck/blob/41a2913d14e8532c8667973af52d41c44eb033b1/optimizerDuck/Domain/Optimizations/Categories/BloatwareAndServices.cs", licence = "facts" },
+]
+
+[[tweak.service]]
+name = "Spooler"
+on = "disabled"
+off = "automatic"
+also-off = ["automatic-delayed"]
