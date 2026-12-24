@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use egui::Color32;
-use mcl_disk::{Kind, Kinds, Report, Tally, tree};
+use mcl_disk::{Kind, Kinds, Largest, Report, Tally, tree};
 
 use super::chart::color;
 use crate::appicons::{self, Known, Stock};
@@ -89,7 +89,7 @@ pub fn aside(r: &Report) -> Option<String> {
 }
 
 /// Which files the list of the largest shows.
-pub fn listed_text(r: &Report, kinds: Kinds, shown: usize) -> String {
+pub fn listed_text(r: &Report, kinds: Kinds, list: &Largest) -> String {
     let picked: Vec<Kind> = Kind::ALL.into_iter().filter(|k| kinds.has(*k)).collect();
     let all: u64 = picked.iter().map(|k| r.kinds[*k as usize].files).sum();
     let of = if picked.len() == Kind::COUNT {
@@ -99,11 +99,16 @@ pub fn listed_text(r: &Report, kinds: Kinds, shown: usize) -> String {
         format!(" of these kinds: {}", names.join(", "))
     };
     let files = count(all, "file", "files");
-    if shown as u64 == all {
-        format!("{files}{of}.")
+    let shown = list.ids.len() as u64;
+    let said = match shown {
+        _ if shown == all => format!("{files}{of}."),
+        0 => format!("None listed of {files}{of}."),
+        n => format!("The {} largest of {files}{of}.", count_text(n)),
+    };
+    if list.short {
+        format!("{said} Search again to list those that come next.")
     } else {
-        let shown = count_text(shown as u64);
-        format!("The {shown} largest of {files}{of}.")
+        said
     }
 }
 

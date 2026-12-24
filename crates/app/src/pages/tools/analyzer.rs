@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::{Id, Key, Rect, Ui, pos2, vec2};
-use mcl_disk::{Kind, Kinds, Report, tree};
+use mcl_disk::{Kind, Kinds, Largest, LeftOut, Report, tree};
 
 use crate::appicons::Known;
 use crate::list::{Command, ListState, Pick, Selection};
@@ -84,16 +84,17 @@ pub struct State {
     search: Option<Search>,
     /// Where the running search looks, or the last one did.
     looked: PathBuf,
+    /// The kinds it looks for.
+    looked_for: Kinds,
     ended: Ended,
     found: Option<Box<Report>>,
-    /// Files and folders left out of every search until Mister Cleaner closes, by the path a walk
-    /// gives them.
-    left_out: Vec<PathBuf>,
+    /// Files and folders left out of every search until Mister Cleaner closes.
+    left_out: Vec<LeftOut>,
 
     kind_rows: table::State,
     files: table::State,
-    /// The files listed, by their place in the report, and the kinds they were taken for.
-    listed: (Kinds, Vec<usize>),
+    /// The files listed, and the kinds they were taken for.
+    listed: (Kinds, Largest),
     /// The icons of the listed files that hold one, by the same place.
     icons: HashMap<usize, Known>,
     folders: table::State,
@@ -123,12 +124,13 @@ impl Default for State {
             kinds: Kinds::EVERY,
             search: None,
             looked: PathBuf::new(),
+            looked_for: Kinds::EVERY,
             ended: Ended::Never,
             found: None,
             left_out: Vec::new(),
             kind_rows: table::State::default(),
             files: table::State::default(),
-            listed: (Kinds::NONE, Vec::new()),
+            listed: (Kinds::NONE, Largest::default()),
             icons: HashMap::new(),
             folders: table::State::default(),
             open: HashSet::new(),
@@ -311,11 +313,21 @@ impl State {
         let Some(folder) = self.picked().filter(|_| self.cant_search().is_none()) else {
             return;
         };
+        self.start_at(folder, self.kinds, ctx);
+    }
+
+    /// The last search once more, without what was excluded since.
+    fn start_again(&mut self, ctx: &egui::Context) {
+        self.start_at(self.looked.clone(), self.looked_for, ctx);
+    }
+
+    fn start_at(&mut self, folder: PathBuf, kinds: Kinds, ctx: &egui::Context) {
         self.forget();
         self.looked.clone_from(&folder);
+        self.looked_for = kinds;
         self.said = None;
         self.tab = if self.tab == WHERE { KINDS } else { self.tab };
-        let (kinds, left_out, ctx) = (self.kinds, self.left_out.clone(), ctx.clone());
+        let (left_out, ctx) = (self.left_out.clone(), ctx.clone());
         let made_up = demo::asked_for().is_some();
         self.search = Search::start(
             &SEARCHES,
@@ -337,7 +349,7 @@ impl State {
     fn forget(&mut self) {
         self.found = None;
         self.ended = Ended::Never;
-        self.listed = (Kinds::NONE, Vec::new());
+        self.listed = (Kinds::NONE, Largest::default());
         self.rows.clear();
         self.open.clear();
         self.kind_rows.list.sel = Selection::default();
@@ -399,10 +411,10 @@ impl State {
         let kinds = self.shown_kinds();
         self.listed = match &self.found {
             Some(r) => (kinds, r.largest(kinds)),
-            None => (Kinds::NONE, Vec::new()),
+            None => (Kinds::NONE, Largest::default()),
         };
         self.icons = match &self.found {
-            Some(r) => views::own_icons(r, &self.listed.1),
+            Some(r) => views::own_icons(r, &self.listed.1.ids),
             None => HashMap::new(),
         };
     }
@@ -476,29 +488,19 @@ impl State {
     /// Takes files and folders out of the numbers, and out of the next searches.
     fn leave_out(&mut self, files: &[usize], folders: &[usize]) {
         let Some(r) = &mut self.found else { return };
-        let before = self.left_out.len();
-        // Their paths first: each one left out moves the others.
-        let files: Vec<PathBuf> = files
+        let folders: Vec<u32> = folders
             .iter()
-            .filter_map(|i| r.files.get(*i))
-            .map(|f| r.file_path(f))
+            .filter_map(|id| match tree::Row::from_id(*id) {
+                tree::Row::Folder(i) => Some(i),
+                _ => None,
+            })
             .collect();
-        for path in files {
-            if r.leave_file_out(&path) {
-                self.left_out.push(path);
-            }
-        }
-        for id in folders {
-            if let tree::Row::Folder(i) = tree::Row::from_id(*id) {
-                let path = r.folder_path(i);
-                if r.leave_folder_out(i) {
-                    self.left_out.push(path);
-                }
-            }
-        }
+        let taken = r.leave_out(files, &folders);
         self.files.list.sel = Selection::default();
-        let n = self.left_out.len() - before;
-        self.said = (n == 0).then(|| "Select files, or folders in the one looked through.".into());
+        self.said = taken
+            .is_empty()
+            .then(|| "Select files, or folders in the one looked through.".into());
+        self.left_out.extend(taken);
         self.lay();
     }
 
@@ -592,7 +594,11 @@ impl State {
         } else {
             let kinds: Vec<usize> = (0..Kind::COUNT).collect();
             out += &views::as_text(&KindRows(r), &views::KIND_COLS, &kinds);
-            out += &views::as_text(&Files(r, &self.icons), &views::FILE_COLS, &self.listed.1);
+            out += &views::as_text(
+                &Files(r, &self.icons),
+                &views::FILE_COLS,
+                &self.listed.1.ids,
+            );
         }
         Some(out)
     }
@@ -684,8 +690,12 @@ impl State {
                 "Earlier searches still wait for a drive that doesn't answer. Try again later.",
             ),
             Ended::Done => {
-                let none = self.found.as_ref().is_none_or(|r| r.total.files == 0);
-                none.then_some("No file of the kinds ticked was found.")
+                let r = self.found.as_ref()?;
+                match (r.total.files, r.aside.left_out) {
+                    (0, 0) => Some("No file of the kinds ticked was found."),
+                    (0, _) => Some("Everything found here is excluded."),
+                    _ => None,
+                }
             }
         }
     }
@@ -762,6 +772,13 @@ fn buttons(ui: &mut Ui, p: Place, st: &mut State) {
             n => format!("{n} files and folders are excluded until Mister Cleaner closes."),
         };
         y = lines(ui, pos2(x + 1.0, y + 55.0), 117.0, &words);
+    }
+    if st.listed.1.short && st.search.is_none() {
+        if button(ui, at(y + 12.0), "Search again", None) {
+            st.start_again(ui.ctx());
+        }
+        let words = "Finds the files that come next.";
+        y = lines(ui, pos2(x + 1.0, y + 55.0), 117.0, words);
     }
     if let Some(said) = &st.said {
         lines(ui, pos2(x + 1.0, y + 12.0), 117.0, said);
@@ -878,7 +895,7 @@ fn kinds_and_files(ui: &mut Ui, area: Rect, st: &mut State, take_keys: bool) {
         ui,
         area,
         r,
-        &views::listed_text(r, st.listed.0, st.listed.1.len()),
+        &views::listed_text(r, st.listed.0, &st.listed.1),
     );
     let files = Table {
         id: Id::unique("analyzer-files"),
@@ -887,9 +904,15 @@ fn kinds_and_files(ui: &mut Ui, area: Rect, st: &mut State, take_keys: bool) {
         head_h: 34.0,
         row_h: 20.0,
         cols: &views::FILE_COLS,
-        ids: &st.listed.1,
+        ids: &st.listed.1.ids,
         levels: &[],
-        message: st.listed.1.is_empty().then_some("No file of this kind."),
+        message: match &st.listed.1 {
+            list if !list.ids.is_empty() => None,
+            list if list.short => {
+                Some("The files listed are excluded. Press Search again for the next.")
+            }
+            _ => Some("No file of this kind."),
+        },
         menu: &[Command::OpenFolder, Command::LeaveOut, Command::Copy],
         take_keys: false,
         dev: "analyzer-files",
