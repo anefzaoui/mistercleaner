@@ -92,6 +92,8 @@ pub struct Prefs {
     persons: Settings,
     /// The settings in use are an earlier copy's: the newest entries of Options' lists may be missing.
     earlier: bool,
+    /// Settings may be saved that this run couldn't read: Options' lists may miss anything.
+    unread: bool,
     /// The bar above the page.
     pub bar: Bar,
     /// The section as last seen: a change of it is the person's.
@@ -136,8 +138,15 @@ impl Prefs {
                 act,
             });
         }
-        let earlier = store.report().source.is_earlier(store.path());
+        let report = store.report();
+        let earlier = report.source.is_earlier(store.path());
+        prefs.unread = report.source == mcl_settings::Source::Defaults && !report.first_start;
         let path = store.path().to_path_buf();
+        let mut store = store;
+        if (earlier || prefs.unread) && !store.report().read_only {
+            // The next save writes a whole file: the next start has to know it all the same.
+            store.get_mut().lists_unsure = true;
+        }
         prefs.store = Some(store);
         prefs.check_ticks(earlier, &path);
         prefs
@@ -173,8 +182,10 @@ impl Prefs {
             Some(_) => " Your saved options are safe, and in use.",
             None => "",
         };
+        let unread = looked.is_none();
         let mut prefs = Prefs {
             looked,
+            unread,
             ..Prefs::not_kept(format!(
                 "Mister Cleaner may only read its folder, {}, so changes to its options aren't \
                  kept.{used} To keep them, let your account write in that folder, or give the folder \
@@ -190,6 +201,7 @@ impl Prefs {
     fn not_kept(text: String) -> Prefs {
         let mut prefs = Prefs {
             without: true,
+            unread: true,
             ..Prefs::default()
         };
         prefs.bar.put(Notice {
@@ -288,17 +300,19 @@ impl Prefs {
     /// write).
     pub fn lists(&self) -> options::Saved {
         let Some(own) = self.own() else {
-            return options::Saved::default();
+            let mut none = options::Saved::default();
+            none.lists.unsure = self.unread;
+            return none;
         };
         options::Saved {
             lists: Lists {
                 exclude: List::read(&own.exclude),
                 include: List::read(&own.include),
                 cookies: List::read(&own.kept_cookies),
+                unsure: self.unread || self.earlier || own.lists_unsure,
             },
             plan: Plan::read(&own.schedule),
             plan_unread: Plan::is_unknown(&own.schedule),
-            earlier: self.earlier,
         }
     }
 
@@ -309,6 +323,7 @@ impl Prefs {
             s.exclude = lists.exclude.write();
             s.include = lists.include.write();
             s.kept_cookies = lists.cookies.write();
+            s.lists_unsure = lists.unsure;
         }
     }
 
@@ -618,6 +633,50 @@ mod tests {
         assert_eq!(prefs.theme(), Some(Choice::Light), "its own");
         assert_eq!(prefs.section(false), startup, "still theirs");
         prefs.finish();
+    }
+
+    /// Settings that couldn't be read, or an earlier copy's, may miss an exclusion: nothing is analyzed
+    /// until the person says that the lists are right, also at the next start.
+    #[test]
+    fn lists_that_may_miss_something_are_unsure_until_the_person_looked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Prefs::with(Store::open(tmp.path()));
+        let file = tmp.path().join("settings.json");
+        assert!(!open().lists().lists.unsure, "a first start");
+        let good = r#"{ "version": 1, "exclude": [{ "type": "folder", "path": "D:\\Work" }] }"#;
+        std::fs::write(&file, good).unwrap();
+        let lists = open().lists().lists;
+        assert!(!lists.unsure && lists.check().is_ok());
+
+        // Damaged, and nothing to take in its place.
+        std::fs::write(&file, b"{ damaged").unwrap();
+        let mut prefs = open();
+        let lists = prefs.lists().lists;
+        assert!(lists.exclude.0.is_empty());
+        assert_eq!(lists.check().unwrap_err().0, mcl_lists::UNSURE);
+        prefs.begin("health".into());
+        prefs.keep(Some(Choice::Dark), "health");
+        prefs.finish();
+        drop(prefs);
+        // The file is whole again, and the exclusion is still missing.
+        let mut prefs = open();
+        assert_eq!(prefs.theme(), Some(Choice::Dark));
+        let mut lists = prefs.lists().lists;
+        assert!(lists.unsure);
+        lists.unsure = false;
+        prefs.keep_lists(&lists);
+        prefs.keep(None, "health");
+        prefs.finish();
+        drop(prefs);
+        assert!(!open().lists().lists.unsure);
+
+        // An earlier copy, and no settings at all.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(tmp.path().join("settings.json.bak"), good).unwrap();
+        assert!(open().lists().lists.unsure);
+        assert!(Prefs::without_store().lists().lists.unsure);
+        let none = tempfile::tempdir().unwrap();
+        assert!(Prefs::without_rights(none.path()).lists().lists.unsure);
     }
 
     /// After a crash the person's section isn't opened, nor at any start after: this copy has the one
