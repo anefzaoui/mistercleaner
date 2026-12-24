@@ -23,6 +23,8 @@ const FILE: u8 = 0x85;
 const DATA: u8 = 0xC0;
 const NAME: u8 = 0xC1;
 const MOST_FOLDERS: usize = 1_000_000;
+/// A folder may have 256 MB, by Microsoft's specification.
+const LARGEST_FOLDER: u64 = 256 << 20;
 
 pub struct Volume {
     cluster: u64,
@@ -76,8 +78,10 @@ pub fn scan<R: Read + Seek>(
 ) -> Option<Space> {
     let mut space = Space::new(v.heap, v.cluster, v.total, Account::AllFree);
     raw.start(0, v.total);
-    let most = most_clusters(&space);
-    let (root, _) = chain(disk, v.table, &space, v.root, most, &mut raw.steps);
+    let most = most_clusters(&space, LARGEST_FOLDER);
+    let (root, ends) = chain(disk, v.table, &space, v.root, most, &mut raw.steps);
+    // Cut at a limit: there may be more.
+    raw.full |= !ends && (root.len() as u64 == most || raw.steps == 0);
     let top = folder(disk, &space, &root);
     let marks = top.as_chunks::<ENTRY>().0.iter();
     let bitmap = marks.take_while(|e| e[0] != 0).find(|e| e[0] == BITMAP)?;
@@ -112,7 +116,9 @@ pub fn scan<R: Read + Seek>(
         }
         done += 1;
         let b = folder(disk, &space, &next.clusters);
-        for s in sets(&b, next.live, &mut raw.damaged) {
+        let (entries, mut i) = (b.as_chunks::<ENTRY>().0, 0);
+        // One at a time: a list of all sets of a large folder would be larger than the folder.
+        while let Some(s) = next_set(entries, &mut i, next.live, &mut raw.damaged) {
             if !s.folder {
                 add(disk, v, &space, s, next.no, raw);
                 continue;
@@ -127,7 +133,8 @@ pub fn scan<R: Read + Seek>(
                 raw.full = true;
                 continue;
             }
-            let (mut clusters, _, _) = place(disk, v, &space, &s, most, &mut raw.steps);
+            let mut clusters = folder_clusters(disk, v, &space, &s, most, &mut raw.steps);
+            raw.full |= space.clusters(s.size) > most || raw.steps == 0;
             if !s.live {
                 // As far as its place is still free.
                 let free = clusters.iter().take_while(|c| !space.is_used(disk, **c)).count();
@@ -175,17 +182,21 @@ struct Set {
     changed: Option<When>,
 }
 
-/// The sets of a folder's bytes; in a deleted folder all are deleted.
-fn sets(b: &[u8], live: bool, damaged: &mut u64) -> Vec<Set> {
-    let entries = b.as_chunks::<ENTRY>().0;
-    let (mut all, mut i) = (Vec::new(), 0);
-    while let Some(e) = entries.get(i).filter(|e| e[0] != 0) {
+/// The next set of a folder's entries from number `i` on, which moves past it; in a deleted folder all
+/// are deleted.
+fn next_set(
+    entries: &[[u8; ENTRY]],
+    i: &mut usize,
+    live: bool,
+    damaged: &mut u64,
+) -> Option<Set> {
+    while let Some(e) = entries.get(*i).filter(|e| e[0] != 0) {
         if e[0] | USED != FILE {
-            i += 1;
+            *i += 1;
             continue;
         }
         let used = e[0] & USED;
-        let set = entries.get(i..i + 1 + usize::from(e[1]));
+        let set = entries.get(*i..*i + 1 + usize::from(e[1]));
         // Later entries have to belong to it: a part used again by another file isn't.
         let whole = set.filter(|s| {
             let kinds = |(n, e): (usize, &[u8; ENTRY])| {
@@ -198,16 +209,15 @@ fn sets(b: &[u8], live: bool, damaged: &mut u64) -> Vec<Set> {
             };
             (2..=18).contains(&e[1]) && s.iter().enumerate().all(kinds)
         });
-        let Some(s) = whole.and_then(|s| read(s, live && used != 0)) else {
-            // One of a deleted file, half overwritten, is no fault of the drive.
-            *damaged += u64::from(used != 0);
-            i += 1;
-            continue;
-        };
-        i += 1 + usize::from(e[1]);
-        all.push(s);
+        if let Some(s) = whole.and_then(|s| read(s, live && used != 0)) {
+            *i += 1 + usize::from(e[1]);
+            return Some(s);
+        }
+        // One of a deleted file, half overwritten, is no fault of the drive.
+        *damaged += u64::from(used != 0);
+        *i += 1;
     }
-    all
+    None
 }
 
 fn read(s: &[[u8; ENTRY]], live: bool) -> Option<Set> {
@@ -241,29 +251,30 @@ fn read(s: &[[u8; ENTRY]], live: bool) -> Option<Set> {
     })
 }
 
-/// The clusters of `s`, `most` at most; whether that is all of them, and whether their order was
-/// recorded.
-fn place<R: Read + Seek>(
+/// The clusters of folder `s`, `most` at most. Each takes one of `steps`: many folders that all claim
+/// the whole drive end there.
+fn folder_clusters<R: Read + Seek>(
     disk: &mut Disk<R>,
     v: &Volume,
     space: &Space,
     s: &Set,
     most: u64,
     steps: &mut u64,
-) -> (Vec<u64>, bool, bool) {
+) -> Vec<u64> {
     let count = space.clusters(s.size);
     let Some(first) = s.first.checked_sub(2).filter(|c| *c < space.total) else {
-        return (Vec::new(), false, false);
+        return Vec::new();
     };
     let wanted = count.min(most);
     if !s.one {
         let (all, ends) = chain(disk, v.table, space, first, wanted, steps);
         if s.live || (ends && all.len() as u64 == count) {
-            return (all, ends, s.live);
+            return all;
         }
     }
-    let there = wanted.min(space.total - first);
-    ((first..first + there).collect(), there == count, s.one)
+    let there = wanted.min(space.total - first).min(*steps);
+    *steps -= there;
+    (first..first + there).collect()
 }
 
 fn add<R: Read + Seek>(
@@ -277,17 +288,20 @@ fn add<R: Read + Seek>(
     if s.live && recycle::pair(&s.name).is_none() {
         return;
     }
-    // One stretch needs no list of its clusters, however long it is.
-    let (found, whole, sure) = if s.one {
-        let first = s.first.checked_sub(2).filter(|c| *c < space.total);
-        let count = space.clusters(s.size);
+    let count = space.clusters(s.size);
+    let first = s.first.checked_sub(2).filter(|c| *c < space.total);
+    // The chain, where there is one: a live file's as it is, a deleted one's when it is whole.
+    let chained = first.filter(|_| !s.one).and_then(|c| {
+        let (all, ends) = chain(disk, v.table, space, c, count, &mut raw.steps);
+        let whole = ends && all.len() as u64 == count;
+        (s.live || whole).then(|| (pieces(space, &all), whole, s.live))
+    });
+    // Else one stretch, which needs no list of its clusters however long it says it is.
+    let (found, whole, sure) = chained.unwrap_or_else(|| {
         let there = first.map_or(0, |c| count.min(space.total - c));
         let piece = first.and_then(|c| space.piece(c, there));
-        (piece.into_iter().collect(), there == count, true)
-    } else {
-        let (all, whole, sure) = place(disk, v, space, &s, u64::MAX, &mut raw.steps);
-        (pieces(space, &all), whole, sure)
-    };
+        (piece.into_iter().collect(), there == count, s.one)
+    });
     raw.add(Raw {
         name: s.name,
         first_letter_gone: false,

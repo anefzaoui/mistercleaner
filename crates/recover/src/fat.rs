@@ -15,7 +15,7 @@ use crate::tree::{Folder, Link};
 use crate::{Step, Watch};
 
 /// A folder may have 65,536 entries of 32 bytes, by Microsoft's specification.
-const LARGEST_FOLDER: u64 = 2 << 20;
+pub const LARGEST_FOLDER: u64 = 2 << 20;
 const ENTRY: usize = 32;
 const GONE: u8 = 0xE5;
 /// The most folders gone through.
@@ -116,14 +116,12 @@ pub fn pieces(space: &Space, clusters: &[u64]) -> Vec<crate::Piece> {
     all
 }
 
-/// The bytes of a folder's clusters, up to the first that can't be read.
+/// The bytes of a folder's clusters, up to the first that can't be read. How many there are the caller
+/// bounds ([`most_clusters`]).
 pub fn folder<R: Read + Seek>(disk: &mut Disk<R>, space: &Space, clusters: &[u64]) -> Vec<u8> {
     let mut b = Vec::new();
     for c in clusters {
         let from = b.len();
-        if from as u64 + space.cluster > LARGEST_FOLDER.max(space.cluster) {
-            break;
-        }
         b.resize(from + space.cluster as usize, 0);
         let read = space.at(*c).map(|at| disk.read(at, &mut b[from..]));
         if !matches!(read, Some(Ok(()))) {
@@ -134,8 +132,9 @@ pub fn folder<R: Read + Seek>(disk: &mut Disk<R>, space: &Space, clusters: &[u64
     b
 }
 
-pub fn most_clusters(space: &Space) -> u64 {
-    (LARGEST_FOLDER / space.cluster).max(1)
+/// How many clusters a folder of `largest` bytes at most has.
+pub fn most_clusters(space: &Space, largest: u64) -> u64 {
+    (largest / space.cluster).max(1)
 }
 
 struct Next {
@@ -150,8 +149,10 @@ pub fn scan<R: Read + Seek>(disk: &mut Disk<R>, v: &Volume, raw: &mut Raws, watc
     let mut space = Space::new(v.heap, v.cluster, v.total, first);
     // Folders are numbered by their first cluster as entries write it, the root 0.
     raw.start(0, v.total);
-    let most = most_clusters(&space);
-    let (root, _) = chain(disk, v.table, &space, v.root, most, &mut raw.steps);
+    let most = most_clusters(&space, LARGEST_FOLDER);
+    let (root, ends) = chain(disk, v.table, &space, v.root, most, &mut raw.steps);
+    // Cut at a limit: there may be more.
+    raw.full |= !ends && (root.len() as u64 == most || raw.steps == 0);
     let mut seen: HashSet<u64> = HashSet::from([v.root]);
     let mut queue = VecDeque::from([Next {
         no: 0,
@@ -183,7 +184,9 @@ pub fn scan<R: Read + Seek>(disk: &mut Disk<R>, v: &Volume, raw: &mut Raws, watc
                 continue;
             }
             let clusters = if e.live {
-                chain(disk, v.table, &space, c, most, &mut raw.steps).0
+                let (all, ends) = chain(disk, v.table, &space, c, most, &mut raw.steps);
+                raw.full |= !ends && (all.len() as u64 == most || raw.steps == 0);
+                all
             } else {
                 deleted(disk, &mut space, c, most)
             };
