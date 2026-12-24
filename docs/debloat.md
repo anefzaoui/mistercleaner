@@ -24,7 +24,7 @@ Debloat is one new section in the sidebar, with 13 pages:
 | Edge and other programs | Microsoft Edge, other browsers, Office, developer tools, graphics drivers | [#143](https://github.com/anefzaoui/mistercleaner/issues/143) |
 | Update settings | Windows' own pause (at most 35 days, it ends by itself), restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider; turning off the daily automatic installation of updates, the one other setting here that can delay security updates: off by default, with a clear warning before it is turned on, a reminder while it is active, and one click back | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
 | Performance | Power and start-up, visual effects, games and graphics, background work, storage | [#33](https://github.com/anefzaoui/mistercleaner/issues/33) |
-| Services and tasks | Windows' services and scheduled tasks that belong to no other feature | [#32](https://github.com/anefzaoui/mistercleaner/issues/32) |
+| Services and tasks | Windows' services and scheduled tasks that belong to no other feature ([which ones, and which never](services-and-tasks.md)) | [#32](https://github.com/anefzaoui/mistercleaner/issues/32) |
 | Network | DNS, block lists (the hosts file), sharing and discovery, IP settings | [#35](https://github.com/anefzaoui/mistercleaner/issues/35) |
 | Security | Hardening Windows and the network, remote access, drives and devices; protections, to check and turn back on | [#36](https://github.com/anefzaoui/mistercleaner/issues/36) |
 | Taskbar and Start | Taskbar, clock and tray, Start menu, notifications | [#37](https://github.com/anefzaoui/mistercleaner/issues/37) |
