@@ -157,9 +157,12 @@ closing), `/exit` closes it. The program then ends with exit code 1. A test copy
 (`MCL_NO_FOREGROUND=1`), and a copy started where nobody sees a window (by a service), only log it.
 
 Every start begins with `win32/first.rs`, before the command line is read: a library that is asked
-for by its name alone after that is looked for in Windows' folder only. Windows loads the few the
-program needs from the start before any line of ours, so they are kept few: the others are loaded at
-their first use, by their full path (`build.rs`, `LATE`). `tests/start.rs` has the list and fails
+for by its name alone after that is looked for in Windows' folder only. A library this doesn't
+cover on Windows 7 (`UNHEEDING`) is loaded ahead, by its full path. If that fails, a copy with
+administrator rights ends and says so, and one without them goes on and logs it; a Windows that
+hasn't got the library is no failure. Windows loads the few the program needs from the start before
+any line of ours, so they are kept few: the others are loaded at their first use, by their full
+path (`build.rs`, `LATE`). `tests/start.rs` has the list and fails
 when a dependency adds one, or when the Windows it runs on passes a function on to a library outside
 it. A library loaded by a full path of its own, as a graphics driver or another program's part in
 ours is, comes from where that path says. The window draws with Windows' own OpenGL
