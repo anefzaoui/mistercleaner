@@ -24,7 +24,8 @@ pub const UNINSTALL: bool = false;
 pub const REMOVE_APPS: bool = false;
 const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
-/// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
+/// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe". The code that starts
+/// a wipe, and the one that removes a cut wipe's files at the next start, ask it (tools/wiper.rs).
 pub const DELETE_FOR_GOOD: bool = false;
 
 #[cfg(all(test, windows))]

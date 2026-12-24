@@ -270,6 +270,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         log,
         sweep: _sweep,
     } = startup::begin(instance.alone());
+    tools::wiper::tidy_at_start(data.as_deref(), instance.alone().is_none());
     let mut prefs = startup::options(&instance);
     prefs.demo();
     prefs.save_at_session_end();

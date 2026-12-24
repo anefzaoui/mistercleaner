@@ -6,7 +6,8 @@
 //! - [`command`]: the program a command line starts; [`lnk`]: what a shortcut starts;
 //! - [`plain`]: any text a program wrote, made fit for one line of a list;
 //! - [`reading`]: the reading on a thread of its own, with a limit;
-//! - [`demo`]: made-up entries for tests and pictures.
+//! - [`demo`]: made-up entries for tests and pictures;
+//! - [`wiper`]: Drive Wiper's work, behind its switch (#28).
 //!
 //! The values read here are written by any program of the account, and Mister Cleaner may run as
 //! administrator: none of them is trusted. A path is looked at only when it is on a drive of this
@@ -20,6 +21,7 @@ pub mod lnk;
 pub mod plain;
 pub mod reading;
 pub mod startup;
+pub mod wiper;
 
 use std::path::{Component, Path, PathBuf};
 
