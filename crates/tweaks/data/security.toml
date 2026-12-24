@@ -790,3 +790,32 @@ on = 5
 off = 0
 also-on = [1, 2, 3, 4]
 policy = true
+
+[[tweak]]
+id = "uac-secure-desktop"
+name = "That question comes on the locked, dimmed screen"
+does = "Other programs can't click on the question or cover it, because it has the screen to itself."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["UAC", "secure desktop", "dimmed"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 9600, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)" },
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "PromptOnSecureDesktop"
+kind = "dword"
+on = 1
+off = 0
+policy = true
