@@ -2,10 +2,13 @@
 //! what starts on the PC a picture is taken on is nobody else's business. A copy that looks at a
 //! test profile (`MCL_TEST_PROFILE`) shows them too: it never reads the account it runs as.
 //!
-//! `MCL_TOOLS_DEMO=none`, `reading`, `late`, `failed` and `unread` show the page's other states.
+//! `MCL_TOOLS_DEMO=none`, `reading`, `late`, `failed` and `unread` show the page's other states;
+//! Software Updater has more ([`updater`]).
 
 use super::startup::{Details, Entry, Listed, Place};
 use crate::appicons::{Kind, Known};
+use mcl_updater::act::{Answer, Done, Outcome, Status, Wanted};
+use mcl_updater::list::{Found, NoList, Program, Terms};
 
 /// The made-up state asked for: `1`, or one of the others above.
 pub fn asked_for() -> Option<String> {
@@ -149,6 +152,141 @@ pub fn startup() -> (Listed, Vec<Details>) {
         });
     }
     (listed, details)
+}
+
+/// winget's made-up answer for Software Updater's state `which`: `none` (all up to date), `old`,
+/// `missing`, `admin`, `nointerface`, `policy`, `terms`, `offline`, `late`, `error`, or the list.
+/// (`ask`, `question` and `results` are the page's own.)
+pub fn updater(which: &str) -> Result<Found, NoList> {
+    let no = match which {
+        "old" => NoList::OldWindows,
+        "missing" => NoList::NoWinget,
+        "admin" => NoList::Administrator,
+        "nointerface" => NoList::NoInterface,
+        "policy" => NoList::SwitchedOff,
+        "terms" => NoList::Terms(vec![Terms {
+            label: "Terms of Use".into(),
+            text: String::new(),
+            url: "https://example.com/terms".into(),
+        }]),
+        "offline" => NoList::Source(0x8007_2EE7_u32 as i32),
+        "late" => NoList::Slow,
+        "error" => NoList::Failed(0x8A15_0001_u32 as i32),
+        _ => {
+            let unread = if which == "unread" { 2 } else { 0 };
+            let mut found = Found::new(updater_programs(), unread);
+            if which == "none" {
+                found.updates.clear();
+            }
+            return Ok(found);
+        }
+    };
+    Err(no)
+}
+
+/// Programs that don't exist; one has the id of a browser that updates itself.
+fn updater_programs() -> Vec<Program> {
+    const STUDIO: &str = "Example Studio 2026 with a Long Name for Its Column (64-bit)";
+    // Id, name, publisher, installed version, the one offered, the one held back.
+    let rows = [
+        [
+            "Example.Chat",
+            "Example Chat",
+            "Example Software Ltd",
+            "4.9.1",
+            "4.10.0",
+            "",
+        ],
+        [
+            "Mozilla.Firefox",
+            "Web Browser",
+            "Example Browser Project",
+            "145.0",
+            "146.0.1",
+            "",
+        ],
+        [
+            "Sample.Player",
+            "Media Player",
+            "Sample Audio GmbH",
+            "3.0.20",
+            "3.0.21",
+            "",
+        ],
+        [
+            "Sample.Launcher",
+            "Game Launcher",
+            "Sample Games",
+            "",
+            "12.4",
+            "",
+        ],
+        [
+            "Archive.Tool",
+            "Archive Tool",
+            "Archive Tools",
+            "24.08",
+            "",
+            "25.01",
+        ],
+        ["Notes.Notes", "Sticky Notes", "", "2.1", "2.2.0-beta1", ""],
+        [
+            "Example.Studio",
+            STUDIO,
+            "Example Software Ltd",
+            "17.2.1.30919",
+            "17.10.0.11012",
+            "",
+        ],
+        [
+            "Current.Editor",
+            "Text Editor",
+            "Example Editor Team",
+            "8.7",
+            "",
+            "",
+        ],
+    ];
+    let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    rows.into_iter()
+        .map(
+            |[id, name, publisher, installed, offered, withheld]| Program {
+                id: id.into(),
+                name: name.into(),
+                publisher: some(publisher),
+                installed: some(installed),
+                offered: some(offered),
+                withheld: some(withheld),
+                source: "winget".into(),
+                ..Program::default()
+            },
+        )
+        .collect()
+}
+
+/// Made-up results for `wanted`: the first works, the second fails, the third waits for a restart,
+/// and so on.
+pub fn updated(wanted: &[Wanted]) -> Vec<Done> {
+    let failed = Answer {
+        status: Status::InstallError,
+        code: 0x8A15_0006_u32 as i32,
+        installer: 1603,
+        restart: false,
+    };
+    let outcomes = [
+        Outcome::Updated,
+        Outcome::Failed(failed),
+        Outcome::AfterRestart,
+    ];
+    wanted
+        .iter()
+        .zip(outcomes.iter().cycle())
+        .map(|(wanted, outcome)| Done {
+            wanted: wanted.clone(),
+            restart: *outcome == Outcome::AfterRestart,
+            outcome: outcome.clone(),
+        })
+        .collect()
 }
 
 enum Icon {
