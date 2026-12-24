@@ -869,8 +869,8 @@ Where a lock file can't tell, the set stays:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
   profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
-  theirs count too. It stays when one of those has no `parent.lock` or is a network path
-  (`\\server\...`), or when `profiles.ini` can't be read or understood.
+  theirs count too. It stays when one of those has no `parent.lock`, is a network path
+  (`\\server\...`) or has a `..`, or when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -913,6 +913,44 @@ later. The rest is decided there:
 - A folder or key that holds something known to stay stays. A value or key inside a key that goes
   isn't told again: the engine would refuse the second change to the same place.
 - A list that Analyze didn't finish gives a plan that says so (`cut_short`); a cancelled one gives none.
+- A plan has at most 50,000 files and folders, fewer when the engine has less room. A database that
+  doesn't fit waits whole, and the plan counts what waits for the page.
+- **Databases stay for now** (`DATABASES_GO` in the app's `cleaning/plan.rs`, the one switch), and with
+  them every file named like a part of one: `-wal`, `-journal`, `-shm`, a LevelDB log or table, a hive's
+  logs, also where an item lists it by itself or its database isn't there. Undo, a crash or a file in
+  use could still part a database from its newest changes. The switch is turned on in the change that
+  makes the engine keep a set whole in all four cases: moved whole or not, in use, a crash, undo.
+- An item's age limit goes with each of its changes, as a moment (`Step::older_than`): a file made,
+  written, or changed in any way after it stays. The file system's own time counts too, as a file that
+  is moved keeps its other dates. In the temporary folder so does that of the topmost folder below the
+  item's own: what is in a folder that was moved there today is as old as before, and stays.
+  It is asked when the plan is made, once more after the plan has noted how a database's files are,
+  and has to be asked by the engine of what its preview saw and of the file it holds open for the move.
+- Where a folder or a link has taken a file's place before the plan is made, nothing goes. The engine
+  still has to refuse a folder where the plan has a file.
+- What Windows moves, replaces or deletes at its next start (`PendingFileRenameOperations` and its
+  second list, only read) stays: in the temporary folder with everything in the same folder there. When
+  the lists can't be read or understood, all of the temporary folder stays.
+- The plan has the person's own places only: files by the nearest folder that a variable names, the
+  registry by its hive. Windows' own, those that all accounts share and those that can't be told are
+  listed with the reason, are in no count of what goes and take no room.
+- Two items can list the same file. It counts for the first, and the plan names every ticked item that
+  would take it (`CleanPlan::takers`), so that what is lost is told for each.
+- A database in a folder that is kept in the cloud stays whole, and so does an empty folder there. Of
+  each file by itself the engine asks it; before it runs a plan, a file of a set that it refuses has
+  to keep the whole set.
+- Mister Cleaner's own places, those of other copies it met too, go to the engine, which refuses them
+  again right before each change (`CleanPlan::protected`).
+
+**The last look at a set** (the app's `cleaning/hold.rs`), right before its first file moves. Its lock
+files are opened so that no other program can open them, and held until the last file has moved; one
+that isn't there isn't made. Then all its files are opened the same way, held together, and compared
+with what the plan saw. Then the lock files that weren't there are looked for once more, and its folders
+for files that came since. A program that has one file open keeps all of them, also one that shares it
+and has only locked some of its bytes; so does a browser that was started meanwhile, a file that came
+later, and anything that can't be read. The files are let go at the end, as the engine opens each alone
+again; until the engine moves them by the handles they were held by, another program can open one in
+between, and the engine then finds it in use.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
