@@ -1,6 +1,17 @@
-//! Options: the settings pages.
+//! Options: the settings pages. Its lists (Exclude, Include, Cookies) and Scheduling have a file each
+//! in this folder; what they mean for a clean is `mcl-lists`.
 
 use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+
+mod cookies;
+mod demo;
+mod exclude;
+mod include;
+mod lists;
+mod parts;
+mod schedule;
+
+pub use lists::{Saved, State, is_list, list_page};
 
 use super::heading;
 use crate::nav::Page;

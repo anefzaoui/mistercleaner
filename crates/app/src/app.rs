@@ -90,6 +90,8 @@ impl App {
     pub fn keep_in(&mut self, mut prefs: crate::prefs::Prefs) {
         prefs.begin(self.section_id());
         self.state.custom.use_saved(prefs.ticks());
+        self.state.options.use_saved(prefs.lists());
+        self.state.custom.use_lists(self.state.options.lists());
         self.prefs = prefs;
     }
 
@@ -344,6 +346,13 @@ impl App {
         }
         if let Some(ticks) = self.state.custom.ticks_to_save() {
             self.prefs.keep_ticks(ticks);
+        }
+        if let Some(lists) = self.state.options.lists_to_save() {
+            self.prefs.keep_lists(&lists);
+            self.state.custom.use_lists(lists);
+        }
+        if let Some(plan) = self.state.options.plan_to_save() {
+            self.prefs.keep_plan(plan);
         }
         self.prefs
             .keep(self.state.picked.take(), &self.section_id());

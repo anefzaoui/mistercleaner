@@ -79,6 +79,8 @@ pub struct PageState {
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
     pub debloat: debloat::State,
+    /// Options' lists, its plan for a clean by itself, and their pages.
+    pub options: options::State,
 }
 
 impl Default for PageState {
@@ -101,6 +103,7 @@ impl Default for PageState {
             kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
+            options: options::State::default(),
         }
     }
 }
@@ -122,6 +125,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
+            } else if options::is_list(pg.id) {
+                options::list_page(ui, body, pg.id, &mut st.options, st.kept);
             } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
                 st.theme = c;
                 st.picked = Some(c);

@@ -14,12 +14,15 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use mcl_lists::schedule::Plan;
+use mcl_lists::{List, Lists};
 use mcl_settings::{Document, LastCall, MOST_TICKS, NoTicks, Object, Settings, Store, carry};
 
 use crate::cleaning::ticks;
 use crate::instance::Instance;
 use crate::nav;
 use crate::notice::{About, Act, Asked, Bar, Notice};
+use crate::pages::options;
 use crate::theme::Choice;
 
 /// Whether changes are kept, for the controls to show.
@@ -87,6 +90,8 @@ pub struct Prefs {
     /// In a copy started as administrator: the person's options that do no harm, for those never
     /// changed here ([`Prefs::follow`]).
     persons: Settings,
+    /// The settings in use are an earlier copy's: the newest entries of Options' lists may be missing.
+    earlier: bool,
     /// The bar above the page.
     pub bar: Bar,
     /// The section as last seen: a change of it is the person's.
@@ -278,10 +283,47 @@ impl Prefs {
         }
     }
 
+    /// Options' lists and its plan for a clean by itself, as saved: this copy's own, never the
+    /// person's file (a copy started as administrator doesn't delete by what another program can
+    /// write).
+    pub fn lists(&self) -> options::Saved {
+        let Some(own) = self.own() else {
+            return options::Saved::default();
+        };
+        options::Saved {
+            lists: Lists {
+                exclude: List::read(&own.exclude),
+                include: List::read(&own.include),
+                cookies: List::read(&own.kept_cookies),
+            },
+            plan: Plan::read(&own.schedule),
+            plan_unread: Plan::is_unknown(&own.schedule),
+            earlier: self.earlier,
+        }
+    }
+
+    /// Options' lists changed: [`Prefs::keep`] saves them, in the same frame.
+    pub fn keep_lists(&mut self, lists: &Lists) {
+        if let Some(store) = &mut self.store {
+            let s = store.get_mut();
+            s.exclude = lists.exclude.write();
+            s.include = lists.include.write();
+            s.kept_cookies = lists.cookies.write();
+        }
+    }
+
+    /// The plan for a clean by itself changed.
+    pub fn keep_plan(&mut self, plan: Plan) {
+        if let Some(store) = &mut self.store {
+            store.get_mut().schedule = plan.write();
+        }
+    }
+
     /// Whether the saved ticks can be used, once at start; the bar says so when not. `earlier`: the
     /// settings are an earlier copy's, taken as the file at `path` is damaged or gone. The person may
     /// have taken a tick away since, so none of its ticks is used, nor saved again.
     fn check_ticks(&mut self, earlier: bool, path: &Path) {
+        self.earlier = earlier;
         let Some(own) = self.own() else {
             return;
         };
