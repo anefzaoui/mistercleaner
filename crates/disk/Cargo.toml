@@ -1,0 +1,16 @@
+[package]
+name = "mcl-disk"
+description = "Mister Cleaner's Disk Analyzer: what takes the space in a folder, by kind, file and folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# None: a folder's list comes from the app's win32/disk.rs (the only module allowed `unsafe`)
+# through a trait, so the tests give made-up trees.
+[dependencies]
+
+[lints]
+workspace = true
