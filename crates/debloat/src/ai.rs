@@ -111,6 +111,8 @@ pub struct Facts {
     /// The account's Store packages by name (`Microsoft.Copilot`), with their versions; none:
     /// couldn't be read. A Windows without a Store has an empty list.
     pub packages: Option<Vec<(String, [u16; 4])>>,
+    /// Edge's updater has put Copilot on the PC, which leaves no Store package; none: not known.
+    pub updated_copilot: Option<bool>,
     pub recall: Optional,
     /// Those that were asked for: twice where the PC and the account can each have one. One that
     /// is missing here counts as not read.
@@ -148,6 +150,8 @@ pub enum State {
     Installed,
     /// It is there and nothing Mister Cleaner reads turns it off. Its own switch isn't read.
     Available,
+    /// It needs a Copilot+ PC. There is a neural processor; whether it is fast enough isn't known.
+    DependsOnPc,
     Off,
     ByPolicy,
     NotInstalled,
@@ -162,6 +166,7 @@ impl State {
         match self {
             State::Installed => "Installed",
             State::Available => "Available",
+            State::DependsOnPc => "Depends on the PC",
             State::Off => "Off",
             State::ByPolicy => "Off by policy",
             State::NotInstalled => "Not installed",
@@ -196,6 +201,7 @@ const NOTEPAD: &str = "Microsoft.WindowsNotepad";
 const NOTEPAD_AI: [u16; 4] = [11, 2503, 16, 0];
 
 const STORE: &str = "The account's Store apps";
+const UPDATER: &str = "Microsoft Edge's updater";
 const POLICY: &str = "A policy";
 const VERSION: &str = "Windows' version";
 const HARDWARE: &str = "The PC's processors";
@@ -244,6 +250,16 @@ impl Facts {
         (state, STORE)
     }
 
+    /// Copilot is a Store app, or a program that Edge's updater installed.
+    fn copilot(&self) -> (State, &'static str) {
+        match (self.app(COPILOT), self.updated_copilot) {
+            (store @ (State::Installed, _), _) => store,
+            (_, Some(true)) => (State::Installed, UPDATER),
+            (_, None) => (State::NotKnown, UPDATER),
+            (store, Some(false)) => store,
+        }
+    }
+
     /// The answer Windows' version gives, for a feature that came with the build `first`.
     fn by_version(&self, first: u32) -> Option<(State, &'static str)> {
         match self.build {
@@ -254,12 +270,13 @@ impl Facts {
     }
 
     /// The answer the hardware gives, for a feature of Copilot+ PCs.
-    fn by_hardware(&self) -> Option<(State, &'static str)> {
-        match self.npu {
-            Some(true) => None,
-            Some(false) => Some((State::NeedsPc, HARDWARE)),
-            None => Some((State::NotKnown, HARDWARE)),
-        }
+    fn by_hardware(&self) -> (State, &'static str) {
+        let state = match self.npu {
+            Some(true) => State::DependsOnPc,
+            Some(false) => State::NeedsPc,
+            None => State::NotKnown,
+        };
+        (state, HARDWARE)
     }
 
     fn recall(&self) -> (State, &'static str) {
@@ -271,7 +288,7 @@ impl Facts {
         }
         let state = match self.recall {
             Optional::On => {
-                return self.by_hardware().unwrap_or((State::Available, OPTIONAL));
+                return self.by_hardware();
             }
             Optional::Off => State::Off,
             // Windows doesn't list it on a PC that can't have it.
@@ -286,8 +303,7 @@ impl Facts {
     fn copilot_pc(&self, first: u32, policy: Policy) -> (State, &'static str) {
         self.by_version(first)
             .or_else(|| self.by_policy(&[policy]))
-            .or_else(|| self.by_hardware())
-            .unwrap_or((State::Available, HARDWARE))
+            .unwrap_or_else(|| self.by_hardware())
     }
 
     /// A feature inside the Store app `app`.
@@ -327,7 +343,7 @@ impl Facts {
         };
         // Paint's first two run on the PC's own neural processor; the third in the cloud.
         let paint = |policy| match self.inside(PAINT, [0; 4], policy) {
-            (State::Available, by) => self.by_hardware().unwrap_or((State::Available, by)),
+            (State::Available, _) => self.by_hardware(),
             other => other,
         };
         vec![
@@ -335,8 +351,8 @@ impl Facts {
                 "ai.copilot",
                 "Copilot",
                 Group::Copilot,
-                self.app(COPILOT),
-                "Microsoft's AI assistant, a Store app. Its removal is in Debloat > Apps.",
+                self.copilot(),
+                "Microsoft's AI assistant. Where it is a Store app, its removal is in Debloat > Apps.",
                 Some(COPILOT),
             ),
             row(
@@ -435,6 +451,7 @@ mod tests {
                 (PAINT.into(), [11, 2504, 0, 0]),
                 (NOTEPAD.into(), NOTEPAD_AI),
             ]),
+            updated_copilot: Some(false),
             recall: Optional::On,
             policies: unset(),
             npu: Some(true),
@@ -459,7 +476,9 @@ mod tests {
             let expected = match x.id {
                 "ai.copilot" => State::Installed,
                 "ai.copilot-365" => State::NotInstalled,
-                _ => State::Available,
+                "ai.service" | "ai.paint-image" | "ai.notepad" => State::Available,
+                // A neural processor alone doesn't make a Copilot+ PC.
+                _ => State::DependsOnPc,
             };
             assert_eq!(x.state, expected, "{}", x.id);
         }
@@ -478,11 +497,25 @@ mod tests {
     }
 
     #[test]
+    fn copilot_from_edges_updater_counts_too() {
+        let mut f = copilot_pc();
+        f.packages = Some(Vec::new());
+        for (updated, expected) in [
+            (Some(true), State::Installed),
+            (Some(false), State::NotInstalled),
+            (None, State::NotKnown),
+        ] {
+            f.updated_copilot = updated;
+            assert_eq!(state(&f, "ai.copilot"), expected, "{updated:?}");
+        }
+    }
+
+    #[test]
     fn a_policy_is_told_by_its_own_number() {
         let mut f = copilot_pc();
         // 1 allows Recall; 0 takes it away. The others are the other way round.
         set(&mut f, Policy::AllowRecall, Set::To(1));
-        assert_eq!(state(&f, "ai.recall"), State::Available);
+        assert_eq!(state(&f, "ai.recall"), State::DependsOnPc);
         set(&mut f, Policy::AllowRecall, Set::To(0));
         assert_eq!(state(&f, "ai.recall"), State::ByPolicy);
         for (policy, id) in [
@@ -494,7 +527,7 @@ mod tests {
             (Policy::NoNotepadAi, "ai.notepad"),
         ] {
             set(&mut f, policy, Set::To(0));
-            assert_eq!(state(&f, id), State::Available, "{id}");
+            assert_ne!(state(&f, id), State::ByPolicy, "{id}");
             set(&mut f, policy, Set::To(1));
             assert_eq!(state(&f, id), State::ByPolicy, "{id}");
         }
@@ -552,6 +585,7 @@ mod tests {
             let f = Facts {
                 build,
                 packages: Some(vec![(COPILOT.into(), [1, 0, 0, 0])]),
+                updated_copilot: Some(false),
                 policies: unset(),
                 service: Service::None,
                 npu: Some(false),
