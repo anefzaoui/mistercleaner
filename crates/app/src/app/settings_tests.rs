@@ -602,7 +602,7 @@ fn tick_box(row: usize, heading: bool) -> Pos2 {
 /// Microsoft Edge's rows on the Windows tab, the first: its heading, then nine items, of which
 /// the first starts ticked. Of the others only Session can be ticked in this version.
 const EDGE: std::ops::Range<usize> = 1..10;
-const SESSION: usize = 6;
+const EDGE_SESSION: usize = 6;
 
 fn ticked(w: &Window) -> Vec<usize> {
     let (_, on) = w.app.state.custom.rows(crate::cleaning::Tab::Windows);
@@ -622,11 +622,14 @@ fn a_clicked_box_is_as_it_was_left_at_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = Window::open(dir.path(), CUSTOM);
     let first = ticked(&w);
-    assert!(first.contains(&1) && !first.contains(&SESSION), "{first:?}");
+    assert!(
+        first.contains(&1) && !first.contains(&EDGE_SESSION),
+        "{first:?}"
+    );
     w.click(tick_box(1, false));
-    w.click(tick_box(SESSION, false));
+    w.click(tick_box(EDGE_SESSION, false));
     let now = ticked(&w);
-    assert!(!now.contains(&1) && now.contains(&SESSION), "{now:?}");
+    assert!(!now.contains(&1) && now.contains(&EDGE_SESSION), "{now:?}");
     // Saved at the click: the window is still open, and may never be closed.
     w.app.prefs.settled();
     let list = saved(dir.path())["custom_ticks"].clone();
@@ -638,7 +641,7 @@ fn a_clicked_box_is_as_it_was_left_at_the_next_start() {
     let mut w = Window::open(dir.path(), CUSTOM);
     assert_eq!(ticked(&w), now);
     w.click(tick_box(1, false));
-    w.click(tick_box(SESSION, false));
+    w.click(tick_box(EDGE_SESSION, false));
     w.close();
     assert_eq!(saved(dir.path())["custom_ticks"], serde_json::json!({}));
     assert_eq!(ticked(&Window::open(dir.path(), CUSTOM)), first);
@@ -669,7 +672,7 @@ fn a_ticked_group_is_saved_entry_by_entry() {
     // The name selects, Space ticks.
     let mut w = Window::open(dir.path(), CUSTOM);
     assert_eq!(edge(&w), 0);
-    w.click(pos2(170.0, tick_box(SESSION, false).y));
+    w.click(pos2(170.0, tick_box(EDGE_SESSION, false).y));
     w.press(Key::Space);
     w.close();
     let list = saved(dir.path())["custom_ticks"].clone();
@@ -710,9 +713,9 @@ fn a_tick_that_cant_be_saved_is_said() {
     let dir = tmp.path().join("data");
     std::fs::write(&dir, b"in the way").unwrap();
     let mut w = Window::open(&dir, CUSTOM);
-    w.click(tick_box(SESSION, false));
+    w.click(tick_box(EDGE_SESSION, false));
     w.until("said", |d| d.contains("couldn't be saved"));
-    assert!(ticked(&w).contains(&SESSION));
+    assert!(ticked(&w).contains(&EDGE_SESSION));
 }
 
 /// What the bar has to say, all of it.
@@ -757,11 +760,11 @@ fn a_tick_taken_away_does_not_come_back_with_an_earlier_copy() {
         let mut w = Window::open(dir.path(), CUSTOM);
         w.click(tick_box(1, false));
         w.app.prefs.settled();
-        w.click(tick_box(SESSION, false));
+        w.click(tick_box(EDGE_SESSION, false));
         w.close();
         let mut w = Window::open(dir.path(), CUSTOM);
-        assert!(ticked(&w).contains(&SESSION));
-        w.click(tick_box(SESSION, false));
+        assert!(ticked(&w).contains(&EDGE_SESSION));
+        w.click(tick_box(EDGE_SESSION, false));
         w.close();
         let mut backup = file(dir.path()).into_os_string();
         backup.push(".bak");
@@ -773,7 +776,7 @@ fn a_tick_taken_away_does_not_come_back_with_an_earlier_copy() {
             let w = Window::open(dir.path(), CUSTOM);
             let on = ticked(&w);
             assert!(
-                !on.contains(&SESSION),
+                !on.contains(&EDGE_SESSION),
                 "{way}, {start} start: the tick is back"
             );
             assert!(!on.contains(&1), "{way}, {start} start: the untick is lost");
@@ -814,8 +817,8 @@ fn a_list_too_long_is_said_and_stays_in_the_file() {
     let mut w = Window::open(dir.path(), CUSTOM);
     assert!(said(&w).contains("couldn't be used"), "{}", said(&w));
     close_bar(&mut w);
-    w.click(tick_box(SESSION, false));
-    assert!(ticked(&w).contains(&SESSION), "in this run");
+    w.click(tick_box(EDGE_SESSION, false));
+    assert!(ticked(&w).contains(&EDGE_SESSION), "in this run");
     // Something else is saved all the same.
     w.app.select(Section::Registry, None);
     w.frame(vec![]);
@@ -841,17 +844,17 @@ fn ticks_that_are_no_list_cost_only_the_ticks() {
 
         let mut w = Window::open(dir.path(), CUSTOM);
         assert_eq!(w.app.prefs.theme(), Some(Choice::Dark), "{ticks}");
-        assert!(!ticked(&w).contains(&SESSION), "{ticks}");
+        assert!(!ticked(&w).contains(&EDGE_SESSION), "{ticks}");
         assert!(
             said(&w).contains("have to be set again"),
             "{ticks}: {}",
             said(&w)
         );
         close_bar(&mut w);
-        w.click(tick_box(SESSION, false));
+        w.click(tick_box(EDGE_SESSION, false));
         w.close();
         assert!(
-            ticked(&Window::open(dir.path(), CUSTOM)).contains(&SESSION),
+            ticked(&Window::open(dir.path(), CUSTOM)).contains(&EDGE_SESSION),
             "{ticks}"
         );
     }
