@@ -123,8 +123,8 @@ fn session(dark: Option<bool>) -> Session {
         os: "Windows".to_owned(),
         os_version: crate::win32::windows_version(),
         arch: std::env::consts::ARCH.to_owned(),
-        // Mister Cleaner speaks English only for now.
-        language: "English".to_owned(),
+        // The window's; the report itself stays English.
+        language: mcl_language::english_name().to_owned(),
         dark,
         pid: std::process::id(),
         exe: std::env::current_exe()
