@@ -437,18 +437,24 @@ impl<T: Document> Store<T> {
 }
 
 impl<T: Document> Drop for Store<T> {
-    /// What is waiting is written before the store goes (for up to 5 seconds).
+    /// What is waiting is written before the store goes, and tried once more when that fails (for up
+    /// to 5 seconds; the writer goes on after them, and [`LastCall::save`] waits for it).
     fn drop(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(5);
         if self.fresh.is_some() && self.saver.flush(Some(deadline)) {
             let _ = self.fresh_outcome();
         }
         let _ = self.commit();
-        self.saver.stop(deadline);
+        if !self.saver.stop(deadline) {
+            tracing::warn!(
+                "settings: {} doesn't have the last change as the store goes",
+                self.path.display()
+            );
+        }
     }
 }
 
-/// The settings' last chance when the program is about to be ended from outside (Windows ends the
+/// The settings' last chance when the program is about to end, also from outside (Windows ends the
 /// session): see [`LastCall::save`]. It holds no value, only what was handed over.
 #[derive(Clone)]
 pub struct LastCall(std::sync::Arc<saver::Shared>);
@@ -456,7 +462,7 @@ pub struct LastCall(std::sync::Arc<saver::Shared>);
 impl LastCall {
     /// Write now what was handed over and isn't written, what a failed save left included, and
     /// wait for it for `limit` at most. True when nothing is left to write; else it is still
-    /// written as soon as the disk lets it.
+    /// written as soon as the disk lets it. It works after the store has gone too.
     pub fn save(&self, limit: Duration) -> bool {
         self.0.last_call(Instant::now() + limit)
     }
