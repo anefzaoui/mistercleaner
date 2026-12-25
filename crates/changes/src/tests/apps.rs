@@ -801,6 +801,7 @@ fn a_cut_after_a_file_a_value_and_an_app_is_judged_by_kind() {
     for went in [false, true] {
         let env = Env::new();
         let junk = r"D:\Users\me\AppData\Local\Temp\junk.tmp";
+        env.fake.put_dir(p(junk).parent().expect("a folder"));
         env.fake.put_file(&p(junk), 5);
         let key = hkcu(r"Software\Cut");
         env.fake.put_value(&key, "v", crate::RegValue::dword(1));
