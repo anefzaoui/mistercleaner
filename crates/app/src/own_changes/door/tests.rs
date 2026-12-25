@@ -190,10 +190,12 @@ fn foreign2() -> Change {
 fn an_act_without_orders_is_stopped_and_waited_for() {
     static T: One = One::new();
     let place = Place::take(Act::SwitchStartup, None, &T, || {}).unwrap();
+    assert!(!free_one(&T));
     let progress = RunProgress::new();
     place.at_work(&progress);
     assert!(!finish_one(&T, Duration::from_millis(1)));
     assert!(progress.is_stopping(), "asked to stop");
     drop(place);
+    assert!(free_one(&T));
     assert!(finish_one(&T, Duration::ZERO));
 }

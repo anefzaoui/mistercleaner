@@ -144,14 +144,15 @@ pub fn comes_back(back: Back, left: Option<LeftStore>, from_store: Option<bool>)
                 Some(false) => "this copy didn't come from the Microsoft Store",
                 _ => "Windows couldn't say where it came from",
             };
-            format!(
-                "Mister Cleaner knows no way to get it back: {why}. You would need its installer."
-            )
+            format!("{NOT_BY_US}: {why}. {DONT_COUNT}")
         }
         _ => came_back(back, left),
     }
 }
 
+/// Whether an administrator could still bring it back from files Windows kept isn't known here.
+const NOT_BY_US: &str = "Mister Cleaner can't put it back";
+const DONT_COUNT: &str = "Windows may have kept its files, but don't count on getting it back.";
 const STORE_MAY: &str = "The Microsoft Store may still have it";
 const CAN_TRY: &str = "Mister Cleaner can try to put it back itself, but Windows may refuse: often it has \
                        kept no files of it.";
@@ -160,17 +161,17 @@ const CAN_TRY: &str = "Mister Cleaner can try to put it back itself, but Windows
 pub const NOT_SAID_KEPT: &str = "Windows doesn't say that it still has its files, so it can't be put back from here. \
                                  Look for it in the Microsoft Store, or use its installer.";
 
+/// Of an app that is gone and that couldn't be put back when it was last tried.
+pub const REFUSED: &str = "Putting it back didn't work when it was last tried, and may not work now either. The \
+                           Microsoft Store may still have it.";
+
 /// Of an app Windows couldn't be asked about.
 pub const NOT_LOOKED: &str = "Mister Cleaner couldn't look whether it is there now: open this list again to look once \
                               more.";
 
 /// The same of an app that is gone.
 pub fn came_back(back: Back, left: Option<LeftStore>) -> String {
-    let never = |why: &str| {
-        format!(
-            "Count on it being gone for good: {why}, and Mister Cleaner knows no other way back."
-        )
-    };
+    let never = |why: &str| format!("{NOT_BY_US}: {why}. {DONT_COUNT}");
     match (back, left) {
         (Back::Here, _) => "Windows keeps its files, so Mister Cleaner can try to put it back, without \
                             your data. Windows may refuse: then look for it in the Microsoft Store, \
@@ -184,8 +185,7 @@ pub fn came_back(back: Back, left: Option<LeftStore>) -> String {
             never("it wasn't in the Microsoft Store any more when we last looked")
         }
         // The journal doesn't keep where it came from.
-        (Back::Nowhere, None) => "Mister Cleaner knows no way to get it back. You would need its installer."
-            .to_owned(),
+        (Back::Nowhere, None) => format!("{NOT_BY_US}. {DONT_COUNT}"),
     }
 }
 
@@ -203,8 +203,8 @@ pub fn although(app: &App, back: Back) -> Option<String> {
         Some(_) => None,
     };
     let why = match (back, lost) {
-        (Back::Nowhere, Some(lost)) => format!("it can't be put back, and {lost}"),
-        (Back::Nowhere, None) => "it can't be put back".to_owned(),
+        (Back::Nowhere, Some(lost)) => format!("Mister Cleaner can't put it back, and {lost}"),
+        (Back::Nowhere, None) => "Mister Cleaner can't put it back".to_owned(),
         (_, Some(lost)) => lost,
         (_, None) => return None,
     };
@@ -253,13 +253,30 @@ pub fn stays_short(why: &Stay) -> &'static str {
     }
 }
 
+/// While the look at the ticked apps waits for another page of this Mister Cleaner.
+pub const WAITS: &str = "Another page of Mister Cleaner is at work, or its question is open. This \
+                         goes on by itself after it.";
+
+/// While a removal or a return waits for it, which isn't done long after the person said so.
+pub const WAITS_SHORTLY: &str = "Another page of Mister Cleaner is at work, or its question is open. \
+                                 This waits for it up to ten seconds, and is given up after that.";
+
+/// The same for the results, which are shown as they were last read.
+pub const LOOK_WAITS: &str = "Another page of Mister Cleaner is at work, or its question is open. \
+                              What is new since is shown here by itself after it.";
+
 /// Why an order wasn't carried out.
 pub fn failure(why: &Failure) -> String {
     match why {
         Failure::Closed(why) => closed(*why).to_owned(),
-        Failure::InUse => "Mister Cleaner's record of changes is in use, maybe by another Mister \
-                           Cleaner. Close that one, or wait a moment, and try again."
+        Failure::Busy => "Another page of Mister Cleaner is at work, or its question is open. Try \
+                          again after it."
             .to_owned(),
+        Failure::InUse => {
+            "The record of changes is in use, maybe by another Mister Cleaner. Close \
+                           that one, or try again in a moment."
+                .to_owned()
+        }
         Failure::Damaged => "Mister Cleaner's record of changes is damaged, so nothing is removed \
                              or put back."
             .to_owned(),
@@ -455,7 +472,10 @@ mod tests {
             assert_eq!(although(&app, Back::Store).is_some(), alone, "{name}");
             // Without a way back every app needs it.
             let never = although(&app, Back::Nowhere).expect(name);
-            assert!(never.contains("can't be put back"), "{never}");
+            assert!(
+                never.contains("Mister Cleaner can't put it back"),
+                "{never}"
+            );
         }
     }
 
@@ -479,7 +499,7 @@ mod tests {
             for back in [Back::Here, Back::Store, Back::Nowhere] {
                 let said = although(&app, back).expect(name);
                 assert!(said.contains(what), "{said}");
-                let never = said.contains("can't be put back");
+                let never = said.contains("Mister Cleaner can't put it back");
                 assert_eq!(never, back == Back::Nowhere, "{said}");
             }
         }
@@ -489,6 +509,16 @@ mod tests {
     fn a_broken_removal_is_never_said_to_have_done_nothing() {
         assert!(!removal_failed(&Failure::Broke).contains("No app was removed"));
         assert!(removal_failed(&Failure::InUse).starts_with("No app was removed."));
+        assert!(removal_failed(&Failure::Busy).starts_with("No app was removed."));
+    }
+
+    /// The same Mister Cleaner is never told to be closed, and another one isn't called a page. Another
+    /// program can have the record too, so who it is stays a guess.
+    #[test]
+    fn another_page_is_told_from_another_mister_cleaner() {
+        let (page, other) = (failure(&Failure::Busy), failure(&Failure::InUse));
+        assert!(page.contains("Another page of Mister Cleaner") && !page.contains("Close"));
+        assert!(other.contains("maybe by another Mister Cleaner") && !other.contains("page"));
     }
 
     /// Where an app that wasn't ticked is now isn't known: only that this copy didn't come from the
@@ -511,8 +541,12 @@ mod tests {
                 !said.contains("can try") && !said.contains("may still have it"),
                 "{said}"
             );
-            // Nobody gives out an installer of what only the Store had.
-            assert_eq!(said.contains("installer"), left.is_none(), "{said}");
+            // Windows may still have its files, and an installer may not exist. As administrator it
+            // brought such apps back: only that Mister Cleaner can't is known.
+            assert!(!said.contains("installer"), "{said}");
+            assert!(said.contains("Mister Cleaner can't put it back"), "{said}");
+            assert!(said.contains("Windows may have kept its files"), "{said}");
+            assert!(!said.contains("for good"), "{said}");
         }
         let seen = comes_back(Back::Nowhere, Some(LeftStore::Seen), Some(true));
         assert!(seen.contains("wasn't in the Microsoft Store any more when we last looked"));
@@ -548,7 +582,7 @@ mod tests {
         // The journal doesn't keep where it came from.
         let gone = came_back(Back::Nowhere, None);
         assert!(!gone.contains(didnt), "{gone}");
-        assert!(gone.contains("knows no way") && gone.contains("installer"));
+        assert!(gone.contains("can't put it back") && !gone.contains("installer"));
         for n in [1, 2] {
             assert!(not_ticked(n).contains("known to be from the Microsoft Store"));
         }

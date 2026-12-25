@@ -5,7 +5,7 @@
 //! `account` (another account's apps, two of them unread),
 //! `error`, `reading`. `MCL_APPS_STATE` is a step of removing them, all made up, nothing is
 //! removed: `closed`, `raised` and `nothere` (why it is off), `ticked`, `question`, `removing`,
-//! `removed`, `busy` (the removal couldn't start), `notback` (one couldn't be put back),
+//! `removed`, `busy` (the removal couldn't start), `waits` (another page of this Mister Cleaner is at work), `notback` (one couldn't be put back),
 //! `again` (one that was put back is gone again, its row selected), `cut` (an earlier removal was cut), `left` (the question about apps that left the Store). Without it
 //! every step can be gone through by hand. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
 //! an icon for each made-up app (`Paper Boat.ico`).
@@ -168,6 +168,7 @@ fn made<T>(f: impl FnOnce(&mut Made) -> T) -> T {
                 _ => Today::There,
             },
             cut: false,
+            refused: false,
         }
     };
     let cut = || Past {
@@ -224,6 +225,7 @@ impl Remover for MadeUp {
         match step().as_str() {
             "removing" => std::thread::sleep(Duration::from_secs(3600)),
             "busy" => return Err(Failure::InUse),
+            "waits" => return Err(Failure::Busy),
             _ => std::thread::sleep(Duration::from_millis(300)),
         }
         let time = now();
@@ -254,6 +256,7 @@ impl Remover for MadeUp {
                         _ => Today::There,
                     },
                     cut: false,
+                    refused: false,
                 },
             );
             if state == PastState::NotKnown {
@@ -299,6 +302,8 @@ pub fn way() -> Option<Way> {
             _ => None,
         },
         make: Arc::new(|| Ok(Box::new(MadeUp))),
+        // `waits`: another page is at work, for good.
+        free: Box::new(|| step() != "waits"),
         open: |_| {},
     })
 }

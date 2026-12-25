@@ -11,6 +11,8 @@ use super::super::work::{
 };
 use super::*;
 
+mod waiting;
+
 /// What the page asked for, by the apps' names.
 #[derive(Default)]
 struct Log {
@@ -18,6 +20,8 @@ struct Log {
     removed: Vec<Vec<String>>,
     returned: Vec<At>,
     past: Vec<Past>,
+    /// Another page is at work: the journal can't be read.
+    busy: bool,
 }
 
 type Shared = Arc<Mutex<Log>>;
@@ -30,7 +34,11 @@ fn names_of<'a>(apps: impl Iterator<Item = &'a App>) -> Vec<String> {
 
 impl Remover for By {
     fn look(&mut self) -> Result<Vec<Past>, Failure> {
-        Ok(self.0.lock().unwrap().past.clone())
+        let log = self.0.lock().unwrap();
+        match log.busy {
+            true => Err(Failure::Busy),
+            false => Ok(log.past.clone()),
+        }
     }
 
     fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
@@ -84,6 +92,7 @@ fn past(at: At, app: &App, state: PastState) -> Past {
             _ => Today::There,
         },
         cut: false,
+        refused: false,
     }
 }
 
@@ -132,17 +141,26 @@ fn page(closed: Option<Closed>, list: read::ReadList) -> (Page, Shared) {
 fn page_after(closed: Option<Closed>, list: read::ReadList, past: Vec<Past>) -> (Page, Shared) {
     let log = Shared::default();
     log.lock().unwrap().past = past;
-    let mut p = Page::of(list);
-    let by = log.clone();
-    p.st.removing = Some(Removing::new(Way {
+    (page_with(way(closed, &log), list), log)
+}
+
+fn way(closed: Option<Closed>, log: &Shared) -> Way {
+    let (by, free) = (log.clone(), log.clone());
+    Way {
         closed,
         make: Arc::new(move || Ok(Box::new(By(by.clone())))),
+        free: Box::new(move || !free.lock().unwrap().busy),
         open: |page| OPENED.lock().unwrap().push(page.to_owned()),
-    }));
+    }
+}
+
+fn page_with(way: Way, list: read::ReadList) -> Page {
+    let mut p = Page::of(list);
+    p.st.removing = Some(Removing::new(way));
     p.until("measured", |p| p.st.facts.sizes_changed() >= 8);
     p.frame(vec![]);
     p.frame(vec![]);
-    (p, log)
+    p
 }
 
 impl Page {
@@ -176,11 +194,18 @@ impl Page {
         self.frame(vec![]);
     }
 
+    /// The same, once it is on: a button of the page is off while the journal is looked at, for as
+    /// long as that takes.
+    fn press_on(&mut self, name: &str) {
+        self.until(name, |p| p.nodes.iter().any(|n| n.name == name && n.on));
+        self.press(name);
+    }
+
     fn ask(&mut self, names: &[&str]) {
         for n in names {
             self.tick(n);
         }
-        self.press(words::REMOVE);
+        self.press_on(words::REMOVE);
         self.until("asked", |p| p.said.iter().any(|s| s == "Cancel"));
     }
 
@@ -394,7 +419,7 @@ fn a_loss_that_cant_be_made_good_needs_its_own_yes() {
     let (mut p, log) = page(None, whole);
     p.ask(&["Calculator", "Notes", "Lamp", "Weather"]);
     let notes = "Remove it, although your notes may be lost";
-    let lamp = "Remove it, although it can't be put back, and it isn't known what is lost with it";
+    let lamp = "Remove it, although Mister Cleaner can't put it back, and it isn't known what is lost with it";
     assert_eq!(p.node(notes).toggled, Some(false));
     assert_eq!(p.node(lamp).toggled, Some(false));
     p.press(notes);
@@ -415,7 +440,7 @@ fn the_store_is_looked_at_before_the_yes() {
     });
     p.ask(&["Paint", "Binder", "Lamp"]);
     assert!(p.says("it wasn't in the Microsoft Store any more when we last looked"));
-    let own = "Remove it, although it can't be put back";
+    let own = "Remove it, although Mister Cleaner can't put it back";
     assert_eq!(p.node(own).toggled, Some(false));
     let links: Vec<_> = p.nodes.iter().map(|n| n.name.as_str()).collect();
     let links = links.iter().filter(|n| n.starts_with(words::OPEN_STORE));
@@ -550,7 +575,7 @@ fn the_result_says_what_became_of_each_app_and_reads_the_list_again() {
     p.press("Open in the Store");
     let page = "ms-windows-store://pdp/?PFN=Microsoft.WindowsCalculator_8wekyb3d8bbwe";
     assert!(OPENED.lock().unwrap().iter().any(|s| s == page));
-    p.press("Put back");
+    p.press_on("Put back");
     p.until("tried", |p| p.says("Calculator couldn't be put back"));
     assert_eq!(log.lock().unwrap().returned, [(7, 1)]);
 
@@ -621,7 +646,7 @@ fn what_the_journal_has_as_there_is_said_to_be_gone_when_it_is() {
             let said = e.sentence();
             assert!(said.contains("is gone") && said.contains("whoever removed it"));
             // Whether or not there is a way back, what can be done is said.
-            let next = ["try to put it back", "installer", "Microsoft Store"];
+            let next = ["try to put it back", "can't put it back", "Microsoft Store"];
             assert!(next.iter().any(|n| said.contains(n)), "{said}");
         }
         let (e, _) = row(state, gone(None), false);
@@ -741,7 +766,7 @@ fn the_results_are_read_anew_when_they_are_opened() {
     p.until("looked", |p| {
         p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
     });
-    p.press("Removed apps");
+    p.press_on("Removed apps");
     p.until("not known", |p| p.shows("Not known yet"));
     p.until("read again", |_| READS.load(SeqCst) == 2);
     p.press("Back to the apps");
@@ -751,7 +776,7 @@ fn the_results_are_read_anew_when_they_are_opened() {
     (old.state, old.today) = (PastState::Gone, Today::Gone(Some(Back::Store)));
     log.lock().unwrap().past = vec![old];
     p.until("ready", |p| p.node("Removed apps").on);
-    p.press("Removed apps");
+    p.press_on("Removed apps");
     p.until("settled", |p| p.shows("Is gone"));
 }
 
@@ -771,7 +796,7 @@ fn a_cut_removal_is_said_by_the_page_itself_once() {
     assert!(p.shows("Calculator"), "the list is there");
     // Back on the list before the journal is read again: what is read then is no news either.
     let reading = log.lock().unwrap();
-    p.press("Removed apps");
+    p.press_on("Removed apps");
     p.until("listed", |p| p.says("Back to the apps"));
     assert!(!p.says(words));
     p.press("Back to the apps");
@@ -804,4 +829,38 @@ fn what_was_only_found_gone_isnt_said_to_be_removed() {
     assert_eq!(list.cell(FIRST, 2), "Is gone");
     let said = list.entry(FIRST).unwrap().sentence();
     assert!(said.contains("whoever removed it"), "{said}");
+}
+
+/// After a try that failed the row doesn't promise one as if nothing had happened; it can be tried.
+#[test]
+fn a_refused_return_is_said_at_a_later_look() {
+    use super::super::removed::{FIRST, List};
+    let apps = Apps::new(packages());
+    let mut old = past((1, 1), &apps.apps[0], PastState::Removed);
+    let row = |old: &Past| {
+        let icon = |_: &Past| Known::default();
+        let list = List::new(
+            &[],
+            std::slice::from_ref(old),
+            &|_| false,
+            &|_| String::new(),
+            &icon,
+        );
+        list.entry(FIRST).unwrap().clone()
+    };
+    for back in [Back::Store, Back::Here] {
+        (old.today, old.refused) = (Today::Gone(Some(back)), false);
+        assert!(row(&old).sentence().contains("can try to put it back"));
+        old.refused = true;
+        let row = row(&old);
+        let said = row.sentence();
+        assert!(
+            said.contains(words::REFUSED) && !said.contains("can try"),
+            "{said}"
+        );
+        assert!(row.can_return());
+    }
+    // Where there is no way back at all, that is what counts.
+    old.today = Today::Gone(Some(Back::Nowhere));
+    assert!(!row(&old).sentence().contains(words::REFUSED));
 }

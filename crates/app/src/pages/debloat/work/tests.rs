@@ -10,6 +10,9 @@ use super::*;
 
 const MS: &str = "8wekyb3d8bbwe";
 
+/// What the door gives.
+type Opened = Result<Own<FakeSystem>, door::Failure>;
+
 struct Env {
     tmp: tempfile::TempDir,
     fake: FakeSystem,
@@ -58,15 +61,12 @@ impl Env {
         self.tmp.path().join("changes")
     }
 
-    fn by(
-        &self,
-    ) -> ByEngine<impl Fn() -> FakeSystem, impl Fn() -> Result<Own<FakeSystem>, door::Failure>>
-    {
+    fn by(&self) -> ByEngine<impl Fn() -> FakeSystem, impl Fn(Option<door::Place>) -> Opened> {
         let (fake, on) = (self.fake.clone(), self.fake.clone());
         let place = self.tmp.path().to_owned();
         ByEngine {
             system: move || fake.clone(),
-            engine: move || Ok(door::try_there(Act::RemoveApps, &place, on.clone())?.0),
+            engine: move |kept| door::try_here(Act::RemoveApps, &place, on.clone(), kept),
             dir: self.dir(),
         }
     }
@@ -132,7 +132,8 @@ fn a_door_that_stays_shut_is_told_as_it_is() {
     for why in [Closed::NotYet, Closed::NotHere, Closed::Raised] {
         assert_eq!(refused(Refused::Closed(why)), Failure::Closed(why));
     }
-    assert_eq!(refused(Refused::Busy), Failure::InUse);
+    assert_eq!(refused(Refused::Busy), Failure::Busy);
+    assert_eq!(Failure::from(door::Failure::InUse), Failure::InUse);
     assert!(matches!(refused(Refused::NotAllowed), Failure::Other(_)));
     // No test gets to the real engine, in a test machine neither.
     assert!(matches!(this_pc()().err(), Some(Failure::Closed(_))));
@@ -169,6 +170,7 @@ fn an_agreed_app_goes_is_in_the_journal_and_can_be_put_back() {
     assert_eq!(past[0].full_name, here.package.full_name);
 
     assert_eq!(by.put_back(at), Ok(()));
+    assert!(!by.look().expect("the journal")[0].refused);
     assert!(env.has(&here));
     assert_eq!(states(&mut by), [PastState::Returned]);
 }
@@ -183,8 +185,11 @@ fn a_failed_try_says_so_and_leaves_the_record() {
     let [Fate::Removed(at)] = fates[..] else {
         panic!("{fates:?}");
     };
+    assert!(!by.look().expect("the journal")[0].refused);
     assert_eq!(by.put_back(at), Err(NotBack::Failed));
     assert_eq!(states(&mut by), [PastState::Removed]);
+    // A later look, by a new Mister Cleaner too, still knows of the try.
+    assert!(env.by().look().expect("the journal")[0].refused);
 }
 
 #[test]
@@ -399,7 +404,15 @@ fn a_journal_in_use_or_an_administrator_stops_every_order() {
     let app = env.install("App.One", Back::Store);
     let mut by = env.by();
     let asked = by.ask(std::slice::from_ref(&app)).expect("asked");
-    let other = by.open().expect("the journal");
+    let page = by.open().expect("the journal");
+    assert_eq!(by.look(), Err(Failure::Busy));
+    assert_eq!(by.remove(&asked), Err(Failure::Busy));
+    let busy = NotBack::Order(Failure::Busy);
+    assert_eq!(by.put_back((1, 1)), Err(busy));
+    drop(page);
+    // Another Mister Cleaner has a place of its own, and the same journal.
+    let other = door::try_there(Act::RemoveApps, env.tmp.path(), env.fake.clone());
+    let other = other.expect("the journal");
     assert_eq!(by.remove(&asked), Err(Failure::InUse));
     drop(other);
     env.fake.raise();
@@ -432,10 +445,14 @@ fn after_an_error_what_the_journal_has_counts_first() {
     let [Fate::Removed(at)] = fates[..] else {
         panic!("{fates:?}");
     };
-    let found = by.after_error(&asked, &[0, 1], at.0 - 1);
+    // Its place is kept until the journal was read: no other page comes in between.
+    let kept = by.open().expect("the journal").close();
+    assert_eq!(by.look(), Err(Failure::Busy));
+    let found = by.after_error(&asked, &[0, 1], at.0 - 1, kept);
     assert_eq!(found, [Fate::Removed(at), Fate::Stays(Stay::NotTried)]);
     // One of an older batch isn't this run's.
-    let found = by.after_error(&asked, &[0], at.0);
+    let kept = by.open().expect("the journal").close();
+    let found = by.after_error(&asked, &[0], at.0, kept);
     assert_eq!(found, [Fate::Unwritten]);
 }
 

@@ -875,6 +875,10 @@ parts in `pages/debloat/`: `removing.rs` keeps the step it is at and the ticks, 
 `removed.rs` are the question and the list of results, `words.rs` has the sentences, and `work.rs`
 speaks to the change engine. Each order opens the engine on the person's own journal, on a thread of
 its own, and closes it again; `closed` is asked by the page and again before the engine is opened.
+One page at a time has the engine (`own_changes/door.rs`). While another one has it, `removing.rs`
+keeps the order and looks every half second whether the place is free: a look at the journal and the
+question wait as long as it takes, a removal and "Put back" ten seconds at most. After an error in a
+removal the place is kept until the journal was read again, so that no other page comes in between.
 
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 

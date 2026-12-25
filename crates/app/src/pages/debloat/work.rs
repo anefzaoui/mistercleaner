@@ -21,7 +21,7 @@ use mcl_changes::{
 use mcl_debloat::apps::{App, left_store};
 
 pub use crate::own_changes::Closed;
-use crate::own_changes::door::{self, Act, Own, Refused};
+use crate::own_changes::door::{self, Act, Own, Place, Refused};
 
 /// Why the page removes nothing here; none when it can.
 pub fn closed() -> Option<Closed> {
@@ -32,7 +32,9 @@ pub fn closed() -> Option<Closed> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Closed(Closed),
-    /// Another Mister Cleaner, or another of its pages, has the journal open.
+    /// Another page of this Mister Cleaner is at work, or its question is open: it is free after it.
+    Busy,
+    /// Another Mister Cleaner has the journal open, or another program has its folder in use.
     InUse,
     /// Lines of the journal are damaged.
     Damaged,
@@ -47,8 +49,8 @@ impl From<door::Failure> for Failure {
     fn from(why: door::Failure) -> Failure {
         match why {
             door::Failure::Refused(Refused::Closed(why)) => Failure::Closed(why),
-            // Another page of this Mister Cleaner has it.
-            door::Failure::Refused(Refused::Busy) | door::Failure::InUse => Failure::InUse,
+            door::Failure::Refused(Refused::Busy) => Failure::Busy,
+            door::Failure::InUse => Failure::InUse,
             door::Failure::Refused(why) => {
                 Failure::Other(format!("Mister Cleaner refused it ({why:?})"))
             }
@@ -138,6 +140,8 @@ pub struct Past {
     pub today: Today,
     /// Mister Cleaner ended in the middle of that removal of apps.
     pub cut: bool,
+    /// Putting it back was tried since, and the last try failed.
+    pub refused: bool,
 }
 
 /// Whether this account has an app of the journal now.
@@ -212,15 +216,17 @@ pub trait Remover {
 /// The change engine as a [`Remover`]. `system` gives the Windows it works on, new for each look.
 pub struct ByEngine<F, O> {
     pub system: F,
-    /// Opens the engine, for one order.
+    /// Opens the engine, for one order; with the place of the one before, when that was kept.
     pub engine: O,
     /// The folder of the person's own journal.
     pub dir: PathBuf,
 }
 
-impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> ByEngine<F, O> {
+impl<S: System, F: Fn() -> S, O: Fn(Option<Place>) -> Result<Own<S>, door::Failure>>
+    ByEngine<F, O>
+{
     fn open(&self) -> Result<Own<S>, Failure> {
-        Ok((self.engine)()?)
+        Ok((self.engine)(None)?)
     }
 
     /// Why an app isn't as the engine or the question had it: "updated" only when this very version is
@@ -251,9 +257,17 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> ByEngine
     }
 
     /// What became of `agreed`'s apps `going` when the run ended with an error: what the journal has
-    /// of it, after batch `before`, then what Windows says. The engine has to be closed.
-    fn after_error(&mut self, agreed: &[Asked], going: &[usize], before: u64) -> Vec<Fate> {
-        let past = self.look().unwrap_or_else(|e| {
+    /// of it, after batch `before`, then what Windows says. The engine is closed, and its place `kept`:
+    /// another page that came in between would keep the journal from being read here.
+    fn after_error(
+        &self,
+        agreed: &[Asked],
+        going: &[usize],
+        before: u64,
+        kept: Place,
+    ) -> Vec<Fate> {
+        let again = (self.engine)(Some(kept)).map_err(Failure::from);
+        let past = again.map(|engine| self.read(&engine)).unwrap_or_else(|e| {
             tracing::warn!("Debloat: the journal can't be read after the error: {e:?}");
             Vec::new()
         });
@@ -322,15 +336,11 @@ pub fn family(app: &App) -> String {
 /// The batch's title, for the list of changes.
 const TITLE: &str = "Apps removed";
 
-impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover for ByEngine<F, O> {
-    fn look(&mut self) -> Result<Vec<Past>, Failure> {
-        // Opening makes the journal's folder: a look alone doesn't.
-        match self.dir.try_exists() {
-            Ok(false) => return Ok(Vec::new()),
-            Ok(true) => {}
-            Err(e) => return Err(Failure::Other(e.to_string())),
-        }
-        let engine = self.open()?;
+impl<S: System, F: Fn() -> S, O: Fn(Option<Place>) -> Result<Own<S>, door::Failure>>
+    ByEngine<F, O>
+{
+    /// The removals in the open journal, the newest first.
+    fn read(&self, engine: &Own<S>) -> Vec<Past> {
         let sys = (self.system)();
         let mut all: Vec<Past> = Vec::new();
         for batch in engine.batches() {
@@ -362,12 +372,27 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover 
                         state,
                         today: today(&sys, info),
                         cut: batch.end == Some(End::Interrupted),
+                        refused: step.undo_failed,
                     });
                 }
             }
         }
         all.sort_by_key(|p| std::cmp::Reverse(p.at));
-        Ok(all)
+        all
+    }
+}
+
+impl<S: System, F: Fn() -> S, O: Fn(Option<Place>) -> Result<Own<S>, door::Failure>> Remover
+    for ByEngine<F, O>
+{
+    fn look(&mut self) -> Result<Vec<Past>, Failure> {
+        // Opening makes the journal's folder: a look alone doesn't.
+        match self.dir.try_exists() {
+            Ok(false) => return Ok(Vec::new()),
+            Ok(true) => {}
+            Err(e) => return Err(Failure::Other(e.to_string())),
+        }
+        Ok(self.read(&self.open()?))
     }
 
     fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
@@ -441,8 +466,8 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover 
             Err(e) => {
                 tracing::warn!("Debloat: the removal of apps ended early: {e:?}");
                 // Something may have gone before the journal failed.
-                drop(engine);
-                let found = self.after_error(agreed, &going, before);
+                let kept = engine.close();
+                let found = self.after_error(agreed, &going, before, kept);
                 for (n, fate) in going.into_iter().zip(found) {
                     fates[n] = fate;
                 }
@@ -510,7 +535,7 @@ pub fn this_pc() -> Make {
         let told = |e: mcl_cleaners::NotProtected| Failure::Other(e.to_string());
         Ok(Box::new(ByEngine {
             system: crate::win32::changes::Win32System::new,
-            engine: || Ok(door::here(Act::RemoveApps)?.0),
+            engine: |kept| Ok(door::here(Act::RemoveApps, kept)?.0),
             dir: crate::own_places::person_changes_dir().map_err(told)?,
         }))
     })
@@ -522,6 +547,7 @@ pub fn this_pc() -> Make {
     Arc::new(|| Err(Failure::Closed(closed().unwrap_or(Closed::NotYet))))
 }
 
+#[derive(Clone)]
 pub enum Order {
     Look,
     Ask(Vec<App>),

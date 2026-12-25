@@ -160,7 +160,8 @@ pub enum Refused {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Refused(Refused),
-    /// Another Mister Cleaner has the journal open: try again later.
+    /// Another Mister Cleaner has the journal open, or another program (a virus scanner, a backup) has
+    /// its folder in use: try again later.
     InUse,
     /// The folder can be written by other accounts: not used.
     Insecure(String),
@@ -218,7 +219,7 @@ impl One {
 pub(super) static ONE: One = One::new();
 
 /// An act's leave to open the engine. Given back when it is dropped, by a panic too.
-pub(super) struct Place {
+pub struct Place {
     act: Act,
     one: &'static One,
 }
@@ -246,6 +247,12 @@ impl Place {
         Ok(Place { act, one })
     }
 
+    /// Itself, which was taken for `act`.
+    fn of(self, act: Act) -> Place {
+        debug_assert_eq!(self.act, act, "the place of another act");
+        self
+    }
+
     /// The run that is to be stopped as Mister Cleaner ends.
     fn at_work(&self, progress: &Arc<RunProgress>) {
         if let Some(open) = &mut *self.one.lock() {
@@ -259,6 +266,15 @@ impl Drop for Place {
         *self.one.lock() = None;
         self.one.ended.notify_all();
     }
+}
+
+/// Whether nobody has the place now: for a page that waits for it. Taking it still asks.
+pub fn free() -> bool {
+    free_one(&ONE)
+}
+
+fn free_one(one: &One) -> bool {
+    one.lock().is_none()
 }
 
 /// As Mister Cleaner ends: asks a run to stop after the change it is at, and waits for the end of
@@ -310,6 +326,12 @@ impl<S: System> Own<S> {
     ) -> Result<(Own<S>, Recovery), EngineError> {
         let (engine, recovery) = Engine::open(system, config)?;
         Ok((Own { engine, place }, recovery))
+    }
+
+    /// Closes the engine and keeps the place: whoever opens it again with it finds what this one left,
+    /// and nobody comes in between.
+    pub fn close(self) -> Place {
+        self.place
     }
 
     /// Whether every change of `batch` is one of this act's.
@@ -430,10 +452,18 @@ pub(super) fn this_accounts() -> Result<(crate::win32::changes::Win32System, Con
 }
 
 /// For an act with a thread of its own: the engine, open until it is dropped, and what a crash had
-/// cut. Refused while the act is closed or another page is at work. Never on the window's thread.
+/// cut. Refused while the act is closed or another page is at work. `kept`: the place of the engine
+/// that was open before ([`Own::close`]); it is that act's own, so its act counts, and `act` has to be
+/// the same. Never on the window's thread.
 #[cfg(all(windows, not(test)))]
-pub fn here(act: Act) -> Result<(Own<crate::win32::changes::Win32System>, Recovery), Failure> {
-    let place = Place::take(act, closed(act), &ONE, || {})?;
+pub fn here(
+    act: Act,
+    kept: Option<Place>,
+) -> Result<(Own<crate::win32::changes::Win32System>, Recovery), Failure> {
+    let place = match kept {
+        Some(place) => place.of(act),
+        None => Place::take(act, closed(act), &ONE, || {})?,
+    };
     let (system, config) = this_accounts()?;
     Ok(Own::open(place, system, config)?)
 }
@@ -455,9 +485,40 @@ pub fn try_there(
     dir: &std::path::Path,
     system: mcl_changes::fake::FakeSystem,
 ) -> Result<(Own<mcl_changes::fake::FakeSystem>, Recovery), Failure> {
-    let one = Box::leak(Box::new(One::new()));
-    let place = Place::take(act, None, one, || {})?;
+    opened(act, dir, system, Box::leak(Box::new(One::new())), None)
+}
+
+#[cfg(test)]
+fn opened(
+    act: Act,
+    dir: &std::path::Path,
+    system: mcl_changes::fake::FakeSystem,
+    one: &'static One,
+    kept: Option<Place>,
+) -> Result<(Own<mcl_changes::fake::FakeSystem>, Recovery), Failure> {
+    let place = match kept {
+        Some(place) => place.of(act),
+        None => Place::take(act, None, one, || {})?,
+    };
     Ok(Own::open(place, system, made_up_config(dir))?)
+}
+
+/// For tests: [`here`] over a made-up Windows, its journal in `dir`. All of a `dir` share one place,
+/// the sessions of [`super::made_up`] too, as the app's pages do.
+#[cfg(test)]
+pub fn try_here(
+    act: Act,
+    dir: &std::path::Path,
+    system: mcl_changes::fake::FakeSystem,
+    kept: Option<Place>,
+) -> Result<Own<mcl_changes::fake::FakeSystem>, Failure> {
+    Ok(opened(act, dir, system, super::place_of(dir), kept)?.0)
+}
+
+/// For tests: [`free`], of the place all over `dir` share.
+#[cfg(test)]
+pub fn free_there(dir: &std::path::Path) -> bool {
+    free_one(super::place_of(dir))
 }
 
 #[cfg(test)]

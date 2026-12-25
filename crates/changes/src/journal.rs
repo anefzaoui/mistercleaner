@@ -1116,6 +1116,8 @@ pub struct StepView {
     pub status: Status,
     /// The last failed undo's error, if any.
     pub last_error: Option<String>,
+    /// Its undo was tried and failed, and it wasn't undone since.
+    pub undo_failed: bool,
     /// Its held item isn't for administrators only yet: tried again at each start.
     pub unlocked: bool,
     /// Nothing told its outcome: it was found by looking later, so another program or the person
@@ -1246,6 +1248,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     step: (**step).clone(),
                     status: Status::Pending,
                     last_error: None,
+                    undo_failed: false,
                     unlocked: false,
                     looked: false,
                     undoing: false,
@@ -1292,6 +1295,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             s.looked |= matches!(s.status, Status::Undone | Status::Failed { partial: false });
             s.status = Status::Undoing;
             s.undoing = true;
+            s.undo_failed = false;
         }),
         Record::Undone { batch, seq, .. } => set(batches, *batch, *seq, |s| {
             s.status = Status::Undone;
@@ -1312,6 +1316,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                 Status::Done
             };
             s.last_error = Some(error.clone());
+            s.undo_failed = true;
             s.undoing = false;
         }),
         Record::PurgeIntent { batch, seq, .. } => {
