@@ -147,6 +147,34 @@ fn vm_only_remove() {
     println!("NOT KILLED\t{report:?}");
 }
 
+/// Tries to put back every app the journal has as removed, one by one, with the rights this runs with:
+/// one line each, with what Windows says that it keeps, what it answered and whether the app is there.
+/// Which of them come back is what this measures: none has to.
+#[test]
+#[ignore = "changes the machine's apps: only in a test machine"]
+fn vm_each_is_tried_to_be_put_back() {
+    in_a_test_machine();
+    let (mut engine, _) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
+    let mut gone = Vec::new();
+    for batch in engine.batches() {
+        for s in batch.steps.values().filter(|s| s.status == Status::Done) {
+            gone.extend(family(&s.step.old).map(|f| (batch.id, s.seq, f.to_owned())));
+        }
+    }
+    for (batch, seq, family) in &gone {
+        let before = engine.system().has_app(family);
+        let kept = engine.system().app_kept(family);
+        let began = std::time::Instant::now();
+        let back = engine.undo_change(*batch, *seq, UndoOptions::default());
+        let took = began.elapsed().as_millis();
+        let there = engine.system().has_app(family);
+        println!(
+            "TRY\t{family}\tthere before {before:?}\tkept {kept:?}\t{took} ms\t{back:?}\tthere {there:?}"
+        );
+    }
+    println!("END\t{}", gone.len());
+}
+
 /// The entry of an older batch: a program that doesn't start with Windows, as Startup writes it.
 fn older_entry() -> (RegKey, &'static str) {
     let run = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
