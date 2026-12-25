@@ -276,6 +276,7 @@ fn every_reason_has_its_own_words() {
         Cant::Elsewhere,
         Cant::Online,
         Cant::Misread,
+        Cant::InWindows,
         Cant::NoProgram,
         Cant::Script,
         Cant::Tool,
@@ -574,8 +575,8 @@ fn in_the_windows_folder_only_known_programs_start() {
     }
     for other in [
         r"C:\Windows\System32\bitsadmin.exe",
-        r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe",
-        r"C:\Windows\System32\reg.exe",
+        // Uninstallers too, of makers we don't know.
+        r"C:\Windows\UNWISE.EXE",
         r"C:\Windows\System32\nobody-knows.exe",
         r"C:\Windows\un.exe",
         r"C:\Windows\isun04.exe",
@@ -589,12 +590,21 @@ fn in_the_windows_folder_only_known_programs_start() {
         r"C:\Windows\rundll32.exe",
         r"C:\Windows\System32\Tasks\rundll32.exe",
     ] {
-        assert_eq!(of(other, WINDOWS), Err(Cant::Tool), "{other}");
+        assert_eq!(of(other, WINDOWS), Err(Cant::InWindows), "{other}");
     }
     // A folder whose name only begins so isn't Windows', and Windows may be somewhere else.
     assert_eq!(of(r"C:\Windows Tools\un.exe", WINDOWS), Ok(true));
-    assert_eq!(of(r"D:\WinNT\un.exe", r"D:\WinNT"), Err(Cant::Tool));
-    assert!(Cant::Tool.why().contains("from Windows' own list"));
+    assert_eq!(of(r"D:\WinNT\un.exe", r"D:\WinNT"), Err(Cant::InWindows));
+    // Those that do what they are told are said to.
+    for tool in [
+        r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe",
+        r"C:\Windows\System32\reg.exe",
+    ] {
+        assert_eq!(of(tool, WINDOWS), Err(Cant::Tool), "{tool}");
+    }
+    for why in [Cant::Tool, Cant::InWindows] {
+        assert!(why.why().contains("from Windows' own list"));
+    }
 }
 
 /// A drive keeps a short name beside a long one, and both open the file: the long one is looked at,
@@ -644,12 +654,23 @@ fn a_short_name_goes_by_the_long_one() {
         let line = format!("{unknown} /x");
         assert_eq!(
             of(pc().file(unknown), &line),
-            Err(Cant::Misread),
+            Err(Cant::Unread),
             "{unknown}"
         );
     }
     let inside = r"C:\Windows\System32\UNKNOW~1.EXE";
-    assert_eq!(of(pc().file(inside), inside), Err(Cant::Tool));
+    assert_eq!(of(pc().file(inside), inside), Err(Cant::Unread));
+    // A long name that only looks like one.
+    let own = r#""C:\Example\tool~1 of ours.exe" /x"#;
+    let real = r"C:\Example\tool~1 of ours.exe";
+    assert_eq!(of(pc().short_name(real, real), own).as_deref(), Ok(own));
+    // A drive's letter that stands for the Windows folder, or for another computer's.
+    let tool = r"C:\Windows\System32\certutil.exe";
+    let by_letter = pc().short_name(r"S:\System32\certutil.exe", tool);
+    let line = r"S:\System32\certutil.exe -x";
+    assert_eq!(of(by_letter, line), Err(Cant::InWindows));
+    let far = pc().short_name(r"S:\un.exe", r"\\server\share\un.exe");
+    assert_eq!(of(far, r"S:\un.exe"), Err(Cant::Elsewhere));
     // Not every `~` is one.
     let own = r#""C:\Example~\un~a.exe" /x"#;
     assert_eq!(
@@ -668,7 +689,12 @@ fn a_short_name_of_a_library_goes_by_the_long_one() {
     let short = r"C:\PROGRA~1\Example\HELPER~1.DLL";
     let known = pc().short_name(short, r"C:\Program Files\Example\helper one.dll");
     assert!(of(known, short).is_ok());
-    assert_eq!(of(pc().file(short), short), Err(Cant::Misread));
+    assert_eq!(of(pc().file(short), short), Err(Cant::Unread));
+    let by_letter = pc().short_name(
+        r"S:\System32\shell32.dll",
+        r"C:\Windows\System32\shell32.dll",
+    );
+    assert_eq!(of(by_letter, r"S:\System32\shell32.dll"), Err(Cant::Script));
     let own = pc().short_name(r"D:\OLDWIN~1\x.dll", r"C:\Windows\System32\shell32.dll");
     assert_eq!(of(own, r"D:\OLDWIN~1\x.dll"), Err(Cant::Script));
 }
@@ -776,7 +802,10 @@ fn a_carried_library_is_known_by_its_function() {
 fn windows_own_folder_by_its_other_name() {
     let line = r"C:\Windows\Sysnative\rundll32.exe C:\Example\a.dll,Remove";
     let pc = pc()
-        .file(r"C:\Windows\Sysnative\rundll32.exe")
+        .short_name(
+            r"C:\Windows\Sysnative\rundll32.exe",
+            r"C:\Windows\System32\rundll32.exe",
+        )
         .file(r"C:\Example\a.dll");
     let want = r#""C:\Windows\System32\rundll32.exe" C:\Example\a.dll,Remove"#;
     let got = command_of(&entry(pc, Hive::Machine, "x", line));

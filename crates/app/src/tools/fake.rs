@@ -113,7 +113,7 @@ impl FakePc {
         self.put(p, Look::Link(to.into()))
     }
 
-    /// The file `long`, which `short` opens too.
+    /// The file `long`, which `short` opens too: by a short name, or by another drive's letter.
     pub fn short_name(self, short: &str, long: &str) -> FakePc {
         let mut pc = self.file(long).file(short);
         pc.long.insert(low(Path::new(short)), long.into());
@@ -375,9 +375,17 @@ impl Pc for FakePc {
         self.note(path);
         self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
     }
-    fn long_name(&self, path: &Path) -> PathBuf {
-        let long = self.long.get(&low(path));
-        long.cloned().unwrap_or_else(|| path.to_path_buf())
+    fn final_path(&self, path: &Path) -> Option<PathBuf> {
+        let short = |name: &str| {
+            let mut after = name.split('~').skip(1);
+            after.any(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        match self.long.get(&low(path)) {
+            Some(real) => Some(real.clone()),
+            // A test that means a long name like this says so.
+            None if low(path).split('\\').any(short) => None,
+            None => Some(path.to_path_buf()),
+        }
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());
