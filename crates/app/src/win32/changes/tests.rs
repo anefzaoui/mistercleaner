@@ -2401,11 +2401,13 @@ fn nothing_starts_a_clean_yet() {
         // his own (the tests' two aside).
         let count = |what: &str| source.matches(what).count();
         let asked = count("closed(act), &ONE,") + count("closed(act), &door::ONE,");
-        // Whether it is free is only looked at, by these very lines.
-        let looked = count("free_one(&ONE)");
-        let look = "fn free_one(one: &One) -> bool {\n    one.lock().is_none()\n}\n";
+        // Whether it is free is only looked at: by the door, in these very lines and no others.
+        let look = "\npub fn free() -> bool {\n    free_one(&ONE)\n}\n\n\
+                    fn free_one(one: &One) -> bool {\n    one.lock().is_none()\n}\n";
+        let looked = usize::from(file.ends_with("app/src/own_changes/door.rs"));
         assert_eq!(count(look), looked, "{}: more than a look", file.display());
-        let taken = count("&ONE") + count("door::ONE") - count("finish_one(&ONE") - looked;
+        let uses = count("&ONE") + count("door::ONE") + count("ONE.lock(") + count("ONE.open");
+        let taken = uses - count(" finish_one(&ONE") - looked;
         assert_eq!(taken, asked, "{}: a way past it", file.display());
         let here = (count("One::new()"), count("Place::take("), asked);
         let wanted = if file.ends_with("app/src/own_changes/door.rs") {
