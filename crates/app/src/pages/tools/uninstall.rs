@@ -526,7 +526,7 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     if st.windows.is_none() {
         st.windows = crate::win32::windows_numbers();
     }
-    if has_store(st.windows) {
+    if has_store(st.windows) && parts::has_room(ui, r, store, STORE) {
         parts::aside(ui, r, store, STORE);
     }
 }

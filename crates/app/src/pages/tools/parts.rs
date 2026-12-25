@@ -83,11 +83,14 @@ pub fn label(ui: &mut Ui, id: Id, at: egui::Pos2, s: &str, style: Style) {
         .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, s));
 }
 
+/// Where the last button of the column begins, in a window of the smallest height.
+const SAVE_Y: f32 = 584.0;
+
 /// The buttons beside the list, all off, at their `y`; screen readers are told they are, and `why`.
 pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
     let c = theme::get();
     let p = Place::new(r);
-    let save = [("Save to text file...", p.bottom(584.0))];
+    let save = [("Save to text file...", p.bottom(SAVE_Y))];
     let all = buttons.iter().map(|(n, y)| (*n, p.y(*y))).chain(save);
     for (name, y) in all {
         let r = Rect::from_min_size(pos2(p.right(879.0), y), vec2(119.0, 33.0));
@@ -182,12 +185,21 @@ pub fn aside(ui: &Ui, r: Rect, y: f32, words: &str) {
     column(ui, r, y, words, theme::get().panel_dim);
 }
 
+/// Whether `words` from `y` down end above the column's last button.
+pub fn has_room(ui: &Ui, r: Rect, y: f32, words: &str) -> bool {
+    let p = Place::new(r);
+    let lines = wrap(ui, words, WORDS_W).len();
+    p.y(y + LINE * lines as f32) <= p.bottom(SAVE_Y)
+}
+
+/// How far a line of the words is from the next, and how wide it may be.
+const LINE: f32 = 14.0;
+const WORDS_W: f32 = 117.0;
+
 /// Where the words end.
 fn column(ui: &Ui, r: Rect, y: f32, words: &str, ink: Color32) -> f32 {
-    /// How far a line is from the next.
-    const LINE: f32 = 14.0;
     let p = Place::new(r);
-    let lines = wrap(ui, words, 117.0);
+    let lines = wrap(ui, words, WORDS_W);
     for (i, line) in lines.iter().enumerate() {
         let at = pos2(p.right(880.0), p.y(y + LINE * i as f32));
         text::draw(ui, at, line, UI, ink, theme::get().page_bg);
