@@ -72,6 +72,205 @@ impl Drop for TestKey {
     }
 }
 
+/// The key's own rule, set as it is.
+fn give_rule(key: &RegKey, rule: &str) {
+    use windows_sys::Win32::Storage::FileSystem::{WRITE_DAC, WRITE_OWNER};
+    let h = super::open_key(key, WRITE_DAC | WRITE_OWNER).unwrap();
+    super::set_key_sddl(&h.expect("the key"), rule).unwrap();
+}
+
+/// What the account may remove below a key in which it may make nothing comes back all the same: only the
+/// key that a new one goes in is asked for that right.
+#[test]
+fn what_is_below_a_key_that_takes_no_new_ones_comes_back() {
+    use mcl_changes::{Change, Engine, UndoOptions};
+    let w = engine::World::new();
+    let mut sys = Win32System::new();
+    let above = w.key.child("above");
+    let below = above.child("below");
+    for key in [
+        below.clone(),
+        below.child("X"),
+        below.child("X").child("sub"),
+    ] {
+        sys.reg_set_value(&key, "v", &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+    }
+    let me = sid();
+    give_rule(
+        &above,
+        &format!("O:{me}G:{me}D:P(D;;0x4;;;{me})(A;CI;KA;;;{me})"),
+    );
+    let before = sys.reg_export_key(&above).unwrap();
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let changes = vec![
+        Change::DeleteKey {
+            key: below.child("X"),
+        },
+        Change::DeleteValue {
+            key: below.clone(),
+            name: "v".to_owned(),
+        },
+    ];
+    let preview = engine.preview("Test", changes);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(sys.reg_export_key(&above).unwrap(), before);
+}
+
+/// A subkey that another program makes while the key is being put back is its own: nothing in it is
+/// written over, and the undo doesn't call itself done.
+#[test]
+fn a_subkey_made_while_its_key_comes_back_isnt_written_over() {
+    use mcl_changes::{Change, Engine, UndoOptions};
+    let w = engine::World::new();
+    let mut sys = Win32System::new();
+    let key = w.key.child("tree");
+    let sub = key.child("sub");
+    sys.reg_set_value(&sub, "v", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    let before = sys.reg_export_key(&key).unwrap();
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.done, vec![1], "{report:?}");
+    let theirs = sub.clone();
+    super::KEY_COMES.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |_| {
+            Win32System::new()
+                .reg_set_value(&theirs, "v", &value(4, &[9, 0, 0, 0]))
+                .unwrap();
+        }));
+    });
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    super::KEY_COMES.with(|hook| hook.borrow_mut().take());
+    assert_eq!(undo.failed.len(), 1, "{undo:?}");
+    assert_eq!(
+        sys.reg_value(&sub, "v").unwrap(),
+        Some(value(4, &[9, 0, 0, 0]))
+    );
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(sys.reg_export_key(&key).unwrap(), before);
+}
+
+/// A key whose own rule wouldn't let a second try go on after a cut undo isn't removed at all.
+#[test]
+fn a_key_whose_cut_undo_couldnt_go_on_is_left() {
+    use mcl_changes::{Change, Engine};
+    let w = engine::World::new();
+    let mut sys = Win32System::new();
+    let me = sid();
+    let key = w.key.child("tight");
+    for name in ["a", "b"] {
+        sys.reg_set_value(&key, name, &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+    }
+    give_rule(&key, &format!("O:{me}G:{me}D:P(A;CI;KRSD;;;{me})"));
+    let before = sys.reg_export_key(&key).unwrap().expect("exported");
+    // What a cut import leaves of it, and the try after it.
+    let mut half = before.clone();
+    half.values.truncate(1);
+    let copy = w.key.child("copy");
+    // Under this rule even the first try can't end: the key is made, its rule not set exactly.
+    let _ = sys.reg_import_key(&copy, &half, true);
+    assert!(sys.reg_key(&copy).unwrap().is_some());
+    assert!(sys.reg_import_key(&copy, &before, false).is_err());
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert!(report.done.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert_eq!(sys.reg_export_key(&key).unwrap(), Some(before));
+}
+
+/// Whether a key could be made again is said as Windows then answers it: with another owner, and with
+/// permissions under which its subkeys couldn't be made.
+#[test]
+fn what_is_said_of_a_key_is_what_windows_does() {
+    let own = TestKey::new();
+    let mut sys = Win32System::new();
+    let me = sid();
+    let all = format!("(A;CI;KA;;;{me})");
+    let rules = [
+        ("mine", format!("O:{me}G:{me}D:P{all}")),
+        ("another's group", format!("O:{me}G:SYD:P{all}")),
+        ("the Administrators'", format!("O:BAG:{me}D:P{all}")),
+        ("the system's", format!("O:SYG:{me}D:P{all}")),
+        (
+            "only read and removed",
+            format!("O:{me}G:{me}D:P(A;CI;KRSD;;;{me})"),
+        ),
+        ("no subkeys", format!("O:{me}G:{me}D:P(D;;0x4;;;{me}){all}")),
+    ];
+    let part = |name: &str, rule: &str, subkeys: Vec<RegTree>| RegTree {
+        name: name.to_owned(),
+        values: Vec::new(),
+        subkeys,
+        security: Some(rule.to_owned()),
+        class: None,
+        volatile: false,
+    };
+    sys.reg_set_value(&own.0, "v", &value(4, &[0; 4])).unwrap();
+    let mut answers = Vec::new();
+    for (i, (what, rule)) in rules.iter().enumerate() {
+        let trees = [
+            part("k", rule, Vec::new()),
+            part("k", rule, vec![part("sub", &rules[0].1, Vec::new())]),
+            part("k", &rules[0].1, vec![part("sub", rule, Vec::new())]),
+        ];
+        for (n, tree) in trees.iter().enumerate() {
+            let key = own.0.child(&format!("k{i}-{n}"));
+            let said = sys.reg_can_make(&key, tree).unwrap();
+            let done = sys.reg_import_key(&key, tree, true);
+            // Said of less than Windows allows once: a try after a cut one opens the keys again.
+            assert!(!said || done.is_ok(), "{what}, tree {n}: {done:?}");
+            let again = sys.reg_import_key(&key, tree, false);
+            assert_eq!(
+                said,
+                done.is_ok() && again.is_ok(),
+                "{what}, tree {n}: {again:?}"
+            );
+            answers.push(said);
+        }
+    }
+    assert_eq!(answers[..6], [true; 6]);
+    if super::super::is_elevated() == Some(false) {
+        assert_eq!(answers[6..12], [false; 6]);
+    }
+    assert_eq!(answers[12..], [false; 6]);
+    // Below a key that lets this program make none in it, in one that does.
+    let below = own.0.child("above").child("below");
+    sys.reg_set_value(&below, "v", &value(4, &[0; 4])).unwrap();
+    give_rule(&own.0.child("above"), &rules[5].1);
+    for tree in [
+        part("k", &rules[0].1, Vec::new()),
+        part("k", &rules[2].1, Vec::new()),
+    ] {
+        let key = below.child("k");
+        let said = sys.reg_can_make(&key, &tree).unwrap();
+        let done = sys.reg_import_key(&key, &tree, true);
+        assert_eq!(said, done.is_ok(), "{done:?}");
+        if tree.security.as_ref() == Some(&rules[0].1) {
+            assert!(said);
+            sys.reg_delete_key(&key).unwrap();
+        }
+    }
+    // In a key that lets this program make none, whatever the new one's own rule.
+    let inside = own.0.child("above").child("k");
+    let tree = part("k", &rules[0].1, Vec::new());
+    assert!(!sys.reg_can_make(&inside, &tree).unwrap());
+    assert!(sys.reg_import_key(&inside, &tree, true).is_err());
+}
+
 /// One test's cleaning up never takes away what another one is using: keys made and removed by
 /// several tests at once (a shared parent that the last one removes fails here with 1018, "marked
 /// for deletion", when another test is just making its key in it).
@@ -388,7 +587,7 @@ fn sample_tree(sys: &mut Win32System, key: &RegKey) {
         class: None,
         volatile: false,
     };
-    sys.reg_import_key(key, &tree).unwrap();
+    sys.reg_import_key(key, &tree, false).unwrap();
 }
 
 #[test]
@@ -411,7 +610,7 @@ fn a_key_exported_removed_and_imported_comes_back_exactly() {
     sys.reg_delete_key(&made).unwrap();
     assert_eq!(sys.reg_key(&made).unwrap(), None);
     assert_eq!(sys.reg_export_key(&made).unwrap(), None);
-    sys.reg_import_key(&made, &before).unwrap();
+    sys.reg_import_key(&made, &before, false).unwrap();
     let after = sys.reg_export_key(&made).unwrap().expect("imported");
     assert_eq!(after, before);
 }
@@ -454,7 +653,7 @@ fn a_key_with_empty_values_comes_back_exactly() {
     assert_eq!(of(&before), sorted(wanted[0].1.clone()));
     assert_eq!(of(&before.subkeys[0]), sorted(wanted[1].1.clone()));
     sys.reg_delete_key(&made).unwrap();
-    sys.reg_import_key(&made, &before).unwrap();
+    sys.reg_import_key(&made, &before, false).unwrap();
     let after = sys.reg_export_key(&made).unwrap().expect("imported");
     assert_eq!(after, before);
     for (key, values) in &wanted {
@@ -475,7 +674,7 @@ fn an_import_leaves_what_isnt_in_the_tree() {
     sys.reg_set_value(&made, "extra", &value(4, &[0; 4]))
         .unwrap();
     sys.reg_set_value(&made, "top", &value(4, &[1; 4])).unwrap();
-    sys.reg_import_key(&made, &tree).unwrap();
+    sys.reg_import_key(&made, &tree, false).unwrap();
     assert_eq!(
         sys.reg_value(&made, "extra").unwrap(),
         Some(value(4, &[0; 4]))
@@ -513,12 +712,20 @@ fn keys_an_earlier_import_left_get_the_trees_security() {
     // What the first try left: both keys, with the security they inherit here.
     sys.reg_set_value(&left.child("sub"), "x", &value(4, &[0; 4]))
         .unwrap();
-    sys.reg_import_key(&left, &tree).unwrap();
+    sys.reg_import_key(&left, &tree, false).unwrap();
     let got = sys.reg_export_key(&left).unwrap().unwrap();
     assert_eq!(got.security, Some(as_windows_writes(&own("WD"))));
     assert_eq!(got.subkeys[0].security, Some(as_windows_writes(&own("BU"))));
+    // One that has to be new isn't written into.
+    let other = RegTree {
+        values: Vec::new(),
+        ..tree.clone()
+    };
+    let there = sys.reg_import_key(&left, &other, true);
+    assert_eq!(kind(there), ErrorKind::AlreadyExists);
+    assert_eq!(sys.reg_export_key(&left).unwrap().unwrap(), got);
     // Imported again: nothing differs, nothing is set.
-    sys.reg_import_key(&left, &tree).unwrap();
+    sys.reg_import_key(&left, &tree, false).unwrap();
     assert_eq!(sys.reg_export_key(&left).unwrap().unwrap(), got);
 }
 
@@ -946,6 +1153,72 @@ fn a_purge_deletes_everything_and_enters_no_link() {
     assert!(!ro.exists());
 }
 
+/// The bytes a deletion says it freed: each file whose last name went, in a folder too.
+#[test]
+fn a_purge_counts_what_the_drive_gets_back() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let doomed = s.path().join("doomed");
+    std::fs::create_dir_all(doomed.join("sub")).unwrap();
+    std::fs::write(doomed.join("a"), [0; 300]).unwrap();
+    std::fs::write(doomed.join("sub").join("b"), [0; 40]).unwrap();
+    // Two names inside: its room goes with the second. One name outside: it stays.
+    std::fs::write(doomed.join("twice"), [0; 7]).unwrap();
+    std::fs::hard_link(doomed.join("twice"), doomed.join("sub").join("again")).unwrap();
+    let kept = s.path().join("kept");
+    std::fs::write(&kept, [0; 1000]).unwrap();
+    std::fs::hard_link(&kept, doomed.join("kept")).unwrap();
+    let id = id_of(&sys, &doomed);
+    assert_eq!(sys.delete_tree(&doomed, id), Ok(347));
+    let id = id_of(&sys, &kept);
+    assert_eq!(sys.delete_tree(&kept, id), Ok(1000));
+}
+
+/// A key goes as it was saved, each part looked at right before it goes: what another program writes
+/// meanwhile stops it. Nothing went: `Changed`. Something went: another kind, for the engine to look.
+#[test]
+fn a_key_written_into_as_it_is_removed_stops_there() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    let subs = ["Classy", "Inherited", "Ruled", "Volatile"];
+    // The key another program writes into, as which key is looked at; what is left then.
+    for (at, into, left) in [
+        ("Classy", "Classy", Some(4)),
+        ("made", "", Some(0)),
+        ("made", "new", Some(1)),
+        ("none", "", None),
+    ] {
+        sample_tree(&mut sys, &made);
+        let saved = sys.reg_export_key(&made).unwrap().expect("exported");
+        let theirs = match into {
+            "" => made.clone(),
+            sub => made.child(sub),
+        };
+        super::KEY_GOES.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |name: &str| {
+                if name == at {
+                    Win32System::new()
+                        .reg_set_value(&theirs, "theirs", &value(4, &[9, 0, 0, 0]))
+                        .unwrap();
+                }
+            }));
+        });
+        let result = sys.reg_delete_key_as(&made, &saved);
+        super::KEY_GOES.with(|hook| hook.borrow_mut().take());
+        let now = sys.reg_key(&made).unwrap();
+        assert_eq!(now.map(|k| k.subkeys), left, "{at}: {result:?}");
+        match left {
+            None => result.unwrap(),
+            Some(n) => {
+                let changed = kind(result) == ErrorKind::Changed;
+                assert_eq!(changed, n == subs.len(), "{at}");
+                sys.reg_delete_key(&made).unwrap();
+            }
+        }
+    }
+}
+
 #[test]
 fn a_folder_swapped_for_a_junction_during_a_purge_is_removed_as_the_junction() {
     let s = scratch();
@@ -999,11 +1272,32 @@ fn a_truncation_round_trips_through_its_copy() {
     let kept = std::fs::metadata(&copy).unwrap();
     assert_eq!(kept.last_write_time(), meta.last_write_time());
     assert_eq!(kept.creation_time(), meta.creation_time());
-    sys.truncate_file(&f, id).unwrap();
+    // Written since its copy: nothing is emptied.
+    let seen = sys.path_info(&f).unwrap().unwrap();
+    let older = mcl_changes::PathInfo {
+        size: seen.size - 1,
+        ..seen
+    };
+    let since = sys.truncate_file(&f, id, &older);
+    assert_eq!(kind(since), ErrorKind::Changed);
+    assert_eq!(std::fs::read(&f).unwrap(), b"a long log");
+    sys.truncate_file(&f, id, &seen).unwrap();
     assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
     assert_eq!(id_of(&sys, &f), id);
     std::thread::sleep(std::time::Duration::from_millis(20));
-    sys.write_back(&copy, &f, id).unwrap();
+    // Written again, or open in a program that may write: it stays as that program has it.
+    std::fs::write(&f, b"new").unwrap();
+    let since = sys.write_back(&copy, &f, id, true);
+    assert_eq!(kind(since), ErrorKind::Changed);
+    let theirs = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+    let open = sys.write_back(&copy, &f, id, false);
+    assert_eq!(kind(open), ErrorKind::InUse);
+    assert_eq!(std::fs::read(&f).unwrap(), b"new");
+    // A log is emptied under the program that has it open.
+    let now = sys.path_info(&f).unwrap().unwrap();
+    sys.truncate_file(&f, id, &now).unwrap();
+    drop(theirs);
+    sys.write_back(&copy, &f, id, true).unwrap();
     assert_eq!(std::fs::read(&f).unwrap(), b"a long log");
     assert_eq!(id_of(&sys, &f), id);
     assert_eq!(sddl(&sys, &f), rule);
@@ -1023,7 +1317,10 @@ fn a_truncation_round_trips_through_its_copy() {
     // A folder isn't a file to copy or empty.
     let dir = f.parent().unwrap();
     let dir_id = id_of(&sys, dir);
-    assert_eq!(kind(sys.truncate_file(dir, dir_id)), ErrorKind::Invalid);
+    assert_eq!(
+        kind(sys.truncate_file(dir, dir_id, &seen)),
+        ErrorKind::Invalid
+    );
 }
 
 #[test]
@@ -1034,11 +1331,16 @@ fn a_file_with_another_hard_link_is_never_emptied() {
     std::fs::write(&f, b"shared").unwrap();
     std::fs::hard_link(&f, s.path().join("g.txt")).unwrap();
     let id = id_of(&sys, &f);
-    assert_eq!(kind(sys.truncate_file(&f, id)), ErrorKind::Changed);
+    let seen = sys.path_info(&f).unwrap().unwrap();
+    let linked = sys.truncate_file(&f, id, &seen);
+    assert_eq!(kind(linked), ErrorKind::Changed);
     assert_eq!(std::fs::read(&f).unwrap(), b"shared");
     let copy = s.path().join("copy");
     std::fs::write(&copy, b"other").unwrap();
-    assert_eq!(kind(sys.write_back(&copy, &f, id)), ErrorKind::Changed);
+    assert_eq!(
+        kind(sys.write_back(&copy, &f, id, false)),
+        ErrorKind::Changed
+    );
     assert_eq!(std::fs::read(&f).unwrap(), b"shared");
 }
 
@@ -1640,6 +1942,8 @@ fn the_registry_views_are_asked_of_windows() {
 
 /// What a [`Probe`] calls before a change to files: the method's name and its first path.
 type Hook = Box<dyn FnMut(&str, &Path)>;
+/// Which part of a key an import makes first, if it is to be made in two steps.
+type Half = Box<dyn Fn(&RegKey, &RegTree) -> Option<RegTree>>;
 
 /// The system under test with a hook before each change to files (another program's step in
 /// between, or the moment a crash test's process is killed), and restore points either real
@@ -1647,6 +1951,10 @@ type Hook = Box<dyn FnMut(&str, &Path)>;
 pub(super) struct Probe {
     pub(super) sys: Win32System,
     pub(super) hook: Option<Hook>,
+    /// An import made in two steps, with the hook called in between: what a power cut leaves of one.
+    pub(super) half: Option<Half>,
+    /// The registry is never put on the disk: what the power cut tests have to notice.
+    pub(super) unflushed: bool,
     pub(super) points: bool,
     /// What a held item is given in place of [`HELD_SECURITY`] where the tests don't run
     /// elevated (only an administrator may make the Administrators an item's owner): the same
@@ -1661,6 +1969,8 @@ impl Probe {
         Probe {
             sys,
             hook: None,
+            half: None,
+            unflushed: false,
             points: false,
             held_as: (!elevated).then(|| {
                 format!("O:{sid}G:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
@@ -1707,17 +2017,30 @@ impl System for Probe {
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
         self.sys.reg_export_key(key)
     }
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
-        self.before("reg_delete_key", Path::new(&key.path));
-        self.sys.reg_delete_key(key)
+    fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool> {
+        self.sys.reg_can_make(key, tree)
     }
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
+        self.before("reg_delete_key", Path::new(&key.path));
+        self.sys.reg_delete_key_as(key, saved)
+    }
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()> {
         self.before("reg_import_key", Path::new(&key.path));
-        self.sys.reg_import_key(key, tree)
+        if let Some(half) = self.half.as_ref().and_then(|half| half(key, tree)) {
+            self.sys.reg_import_key(key, &half, new)?;
+            self.before("reg_import_key is half made", Path::new(&key.path));
+            return self.sys.reg_import_key(key, tree, false);
+        }
+        self.sys.reg_import_key(key, tree, new)
     }
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
         self.before("reg_flush", Path::new(&key.path));
-        self.sys.reg_flush(key)
+        let flushed = match self.unflushed {
+            true => Ok(()),
+            false => self.sys.reg_flush(key),
+        };
+        self.before("reg_flush is done", Path::new(&key.path));
+        flushed
     }
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
@@ -1765,13 +2088,16 @@ impl System for Probe {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken> {
         self.before("take_file", from);
         let lock = match &self.held_as {
             Some(own) if lock == Some(HELD_SECURITY) => Some(own.as_str()),
             _ => lock,
         };
-        let taken = self.sys.take_file(from, to, seen, security, into, lock);
+        let taken = self
+            .sys
+            .take_file(from, to, seen, security, into, lock, database);
         self.before("take_file is done", to);
         taken
     }
@@ -1785,7 +2111,7 @@ impl System for Probe {
         self.before("move_path", from);
         self.sys.move_path(from, to, expected, into)
     }
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64> {
         self.before("delete_tree", path);
         self.sys.delete_tree(path, expected)
     }
@@ -1803,13 +2129,24 @@ impl System for Probe {
         self.before("copy_file", from);
         self.sys.copy_file(from, to, expected)
     }
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(
+        &mut self,
+        path: &Path,
+        expected: FileId,
+        copied: &mcl_changes::PathInfo,
+    ) -> SysResult<()> {
         self.before("truncate_file", path);
-        self.sys.truncate_file(path, expected)
+        self.sys.truncate_file(path, expected, copied)
     }
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         self.before("write_back", to);
-        self.sys.write_back(from, to, expected)
+        self.sys.write_back(from, to, expected, empty)
     }
     fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
         self.sys.service_start(service)
@@ -1981,10 +2318,13 @@ fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegK
 /// only, `own_changes/door.rs`, and nobody gets there without asking whether the act is closed.
 #[test]
 fn nothing_starts_a_clean_yet() {
-    const STARTS: [&str; 4] = [
+    const STARTS: [&str; 7] = [
         "Engine::open",
         "Change::Clean",
         ".purge(",
+        ".purge_batch(",
+        ".purge_batch_counted(",
+        "deleting_at_once(",
         ".purge_orphaned(",
     ];
     let starts = |source: &str| STARTS.into_iter().find(|s| source.contains(s));

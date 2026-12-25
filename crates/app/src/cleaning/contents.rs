@@ -112,7 +112,7 @@ fn is_link(file: &File) -> bool {
 
 /// The first `len` bytes, fewer only where the file ends: a read that fails on the way is no
 /// shorter file.
-pub(super) fn first_bytes(file: impl Read, len: usize) -> Head {
+pub fn first_bytes(file: impl Read, len: usize) -> Head {
     let mut bytes = Vec::new();
     match file.take(len as u64).read_to_end(&mut bytes) {
         Ok(_) => Head::Bytes(bytes),
