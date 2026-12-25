@@ -583,6 +583,11 @@ fn in_the_windows_folder_only_known_programs_start() {
         // An old uninstaller's name, in a folder that programs of the account may write to.
         r"C:\Windows\Temp\IsUninst.exe",
         r"C:\Windows\Tasks\isun0407.exe",
+        // The same for the names of Windows' own two.
+        r"C:\Windows\Temp\rundll32.exe",
+        r"C:\Windows\Temp\msiexec.exe",
+        r"C:\Windows\rundll32.exe",
+        r"C:\Windows\System32\Tasks\rundll32.exe",
     ] {
         assert_eq!(of(other, WINDOWS), Err(Cant::Tool), "{other}");
     }
@@ -722,6 +727,103 @@ fn a_library_that_starts_anything_isnt_carried() {
         );
     }
     assert!(of("rundll32.exe dfshim.dll,ShArpMaintain Example.application").is_ok());
+}
+
+/// `dfshim.dll` uninstalls by one function; its others install and open a program from an address. And
+/// what Windows' libraries start anything with does so in a copy too.
+#[test]
+fn a_carried_library_is_known_by_its_function() {
+    let pc = || {
+        pc().file(r"C:\Windows\System32\dfshim.dll")
+            .file(r"C:\Windows\SysWOW64\dfshim.dll")
+            .file(r"C:\Windows\SysWOW64\rundll32.exe")
+            .file(r"C:\Windows\Temp\dfshim.dll")
+            .file(r"C:\Example\dfshim.dll")
+            .file(r"C:\Example\copy.dll")
+    };
+    let of = |line: &str| command_of(&entry(pc(), Hive::Machine, "x", line));
+    for good in [
+        "rundll32.exe dfshim.dll,ShArpMaintain a.application, Culture=neutral",
+        r"C:\Windows\SysWOW64\rundll32.exe dfshim.dll,ShArpMaintain a",
+        r"rundll32.exe C:\Windows\SysWOW64\dfshim.dll,ShArpMaintain a",
+    ] {
+        assert!(of(good).is_ok(), "{good}: {:?}", of(good));
+    }
+    for arguments in [
+        "dfshim.dll,ShOpenVerbApplication https://example.com/a.application",
+        r"dfshim.dll,ShOpenVerbShortcut C:\Example\a.appref-ms",
+        r"dfshim.dll,ShOpenVerbExtension C:\Example\a.application",
+        "dfshim.dll,AnyOther a",
+        // To the letter.
+        "dfshim.dll,sharpmaintain a",
+        "dfshim.dll,ShArpMaintainW a",
+        "dfshim.dll,ShArpMaintain,ShOpenVerbApplication a",
+        // Not Windows' own, whatever it does.
+        r"C:\Windows\Temp\dfshim.dll,ShArpMaintain a",
+        r"C:\Example\dfshim.dll,ShOpenVerbApplication https://example.com/a.application",
+        r"C:\Example\copy.dll,ShOpenVerbShortcut a",
+        r"C:\Example\copy.dll,RegisterOCX C:\Example\any.exe",
+        r"C:\Example\copy.dll,SetupInfObjectInstallAction x 128 C:\Example\any.inf",
+        r"C:\Example\copy.dll,SHCreateLocalServerRunDll {0A1B2C3D-1111-2222-3333-444455556666}",
+    ] {
+        let line = format!("rundll32.exe {arguments}");
+        assert_eq!(of(&line), Err(Cant::Script), "{arguments}");
+    }
+}
+
+/// A 32-bit program finds Windows' own folder by another name: it is the same folder.
+#[test]
+fn windows_own_folder_by_its_other_name() {
+    let line = r"C:\Windows\Sysnative\rundll32.exe C:\Example\a.dll,Remove";
+    let pc = pc()
+        .file(r"C:\Windows\Sysnative\rundll32.exe")
+        .file(r"C:\Example\a.dll");
+    let want = r#""C:\Windows\System32\rundll32.exe" C:\Example\a.dll,Remove"#;
+    let got = command_of(&entry(pc, Hive::Machine, "x", line));
+    assert_eq!(got.as_deref(), Ok(want));
+}
+
+/// The old uninstallers in the Windows folder follow a file they are told, and InstallShield's loads a
+/// library too: both are on this PC. Their own options for not asking are other letters.
+#[test]
+fn what_an_old_uninstaller_is_told_is_judged() {
+    let pc = || {
+        ["IsUninst", "st6unst", "unvise32"]
+            .iter()
+            .fold(pc(), |pc, n| pc.file(&format!(r"C:\Windows\{n}.exe")))
+            .file(r"C:\Example\any.exe")
+    };
+    let of = |line: &str| command_of(&entry(pc(), Hive::Machine, "x", line));
+    for good in [
+        r#"C:\Windows\IsUninst.exe -f"C:\Program Files\Example\Uninst.isu""#,
+        r#"C:\Windows\IsUninst.exe -fC:\Example\a.isu -c"C:\Program Files\Example\help.dll""#,
+        r#"C:\Windows\IsUninst.exe -f C:\Example\a.isu -c "C:\Program Files\Example\help.dll""#,
+        r#"C:\Windows\st6unst.exe -n "C:\Program Files\Example\ST6UNST.LOG""#,
+        // As it often stands there, without quotes.
+        r"C:\Windows\unvise32.exe C:\Program Files\Example\uninstal.log",
+    ] {
+        assert!(of(good).is_ok(), "{good}: {:?}", of(good));
+    }
+    for (arguments, why) in [
+        (r"-fN:\a.isu", Cant::Elsewhere),
+        (r"-f\\192.0.2.1\share\a.isu", Cant::Elsewhere),
+        (r"-f//192.0.2.1/share/a.isu", Cant::Elsewhere),
+        (r"-fC:\a.isu -cN:\a.dll", Cant::Elsewhere),
+        (r"-fC:\a.isu -c\\192.0.2.1\share\a.dll", Cant::Elsewhere),
+        (r"-fC:\a.isu -cC:\Example\gone.dll", Cant::Missing),
+        // Looked for in several folders, or no library.
+        (r"-fC:\a.isu -chelp.dll", Cant::NoProgram),
+        (r"-fC:\a.isu -c help.dll", Cant::NoProgram),
+        (r"-fC:\a.isu -c", Cant::NoProgram),
+        (r"-fC:\a.isu /CC:\Example\any.exe", Cant::NoProgram),
+        (r#"-f"C:\a.isu"#, Cant::NoProgram),
+        (r"-y -fC:\a.isu", Cant::Silent),
+        (r"-A -fC:\a.isu", Cant::Silent),
+        (r"-ya -fC:\a.isu", Cant::Silent),
+    ] {
+        let line = format!(r"C:\Windows\IsUninst.exe {arguments}");
+        assert_eq!(of(&line), Err(why), "{arguments}");
+    }
 }
 
 /// The library that is judged is the one `rundll32` loads: a full path with its ending, or
