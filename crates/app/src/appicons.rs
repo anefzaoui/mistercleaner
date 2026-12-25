@@ -1052,7 +1052,7 @@ fn app_path(_: &str) -> Option<String> {
 
 #[cfg(windows)]
 fn package_folder(name: &str) -> Option<PathBuf> {
-    crate::pages::debloat::demo::folder(name).or_else(|| crate::win32::icon::package_folder(name))
+    crate::pages::debloat::made_up_folder(name).or_else(|| crate::win32::icon::package_folder(name))
 }
 
 #[cfg(not(windows))]

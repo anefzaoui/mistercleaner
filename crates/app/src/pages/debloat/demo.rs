@@ -4,10 +4,8 @@
 //! `MCL_APPS_DEMO` is `apps`, or a state of the page: `win7` (no Store), `none` (no app),
 //! `account` (another account's apps, two of them unread),
 //! `error`, `reading`. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
-//! an icon for each made-up app (`Paper Boat.ico`), or an app's folder by its package's name, read
-//! as an installed app's is (`MadeUp.PaperBoat\AppxManifest.xml` and the pictures it names).
+//! an icon for each made-up app (`Paper Boat.ico`).
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use mcl_debloat::apps::{Found, NoList, Package, Part, Place, Signed, Size};
@@ -68,12 +66,14 @@ pub fn icon(name: &str) -> Option<String> {
     Some(format!("{dir}\\{name}.ico"))
 }
 
-/// The folder of the made-up app whose package's name, or full name, is `package`.
-pub fn folder(package: &str) -> Option<PathBuf> {
+/// The folder of the made-up app whose package's name, or full name, is `package`: in
+/// `MCL_APPS_ICONS` too, read as an installed app's is (`MadeUp.PaperBoat\AppxManifest.xml` and
+/// the pictures it names).
+pub fn folder(package: &str) -> Option<std::path::PathBuf> {
     let dir = var("MCL_APPS_ICONS")?;
     var("MCL_APPS_DEMO")?;
     let name = package.split('_').next().filter(|n| !n.is_empty())?;
-    let folder = PathBuf::from(dir).join(name);
+    let folder = std::path::Path::new(&dir).join(name);
     folder.join("AppxManifest.xml").is_file().then_some(folder)
 }
 

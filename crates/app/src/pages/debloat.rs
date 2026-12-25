@@ -21,7 +21,7 @@ use crate::text::{self, UI};
 use crate::theme;
 use crate::widgets as w;
 
-pub(crate) mod demo;
+mod demo;
 mod read;
 
 use read::{Facts, Now};
@@ -102,6 +102,11 @@ impl State {
         self.view.lay();
         self.table.changed();
     }
+}
+
+/// The folder a made-up app's icon is read from ([`demo::folder`]).
+pub(crate) fn made_up_folder(package: &str) -> Option<std::path::PathBuf> {
+    demo::folder(package)
 }
 
 /// The rows as they are shown, and what they were worked out from.
