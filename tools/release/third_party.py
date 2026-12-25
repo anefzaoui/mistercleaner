@@ -69,21 +69,12 @@ class Borrowed(NamedTuple):
 # for everyone; their copyright lines are in their sources' comments, taken from there.
 APACHE = Borrowed("serde", "LICENSE-APACHE", "Apache-2.0")
 BORROWED = {
-    "accesskit": APACHE,
-    "accesskit_consumer": APACHE,
-    "accesskit_windows": APACHE,
-    "accesskit_winit": APACHE,
     "profiling": APACHE,
 }
 
-# Licence files a crate's sources name and its published copy leaves out: the text, kept here, as it
-# is in the crate's repository at the commit the crate was published from (ATTRIBUTION.md); or the
-# built-in crate that ships it, and where.
-CHROMIUM = ROOT / "tools/release/licences/LICENSE.chromium"
+# Licence files a crate's sources name and its published copy leaves out: a file with the text, kept
+# here (with its row in ATTRIBUTION.md); or the built-in crate that ships it, and where.
 GIVEN = {
-    ("accesskit", "LICENSE.chromium"): CHROMIUM,
-    ("accesskit_consumer", "LICENSE.chromium"): CHROMIUM,
-    ("accesskit_windows", "LICENSE.chromium"): CHROMIUM,
     # regex's read-me, of its sister crate's tables.
     ("regex", "LICENSE-UNICODE"): ("regex-syntax", "src/unicode_tables/LICENSE-UNICODE"),
 }
@@ -150,11 +141,10 @@ def is_text(path: Path, base: Path) -> bool:
     return bool(NAMED.match(path.name)) or any(FOLDER.fullmatch(part) for part in above)
 
 
-def own_texts(package: dict) -> list[str]:
-    """The licence texts in the crate's own sources; for one from a git repository, those at the
-    repository's root too, where a workspace keeps them."""
-    folder = folder_of(package)
-    files = [p for p in sorted(folder.rglob("*")) if p.is_file() and is_text(p, folder)]
+def at_root(package: dict) -> list[Path]:
+    """The licence files at the root of the git repository a crate is from, where a workspace keeps
+    them; none for a crate from elsewhere."""
+    folder, files = folder_of(package), []
     if package["source"].startswith("git+"):
         top = next((d for d in (folder, *folder.parents) if (d / ".git").exists()), folder)
         for entry in sorted(top.iterdir()):
@@ -162,6 +152,14 @@ def own_texts(package: dict) -> list[str]:
                 files.append(entry)
             elif entry.is_dir() and FOLDER.fullmatch(entry.name):
                 files += sorted(p for p in entry.rglob("*") if p.is_file() and is_text(p, top))
+    return files
+
+
+def own_texts(package: dict) -> list[str]:
+    """The licence texts in the crate's own sources, with those [`at_root`]."""
+    folder = folder_of(package)
+    files = [p for p in sorted(folder.rglob("*")) if p.is_file() and is_text(p, folder)]
+    files += at_root(package)
     texts = [read(p) for p in map(pointed, files) if p]
     return list(dict.fromkeys(t for t in texts if t))
 
@@ -196,7 +194,8 @@ def in_sources(package: dict, own: list[str]) -> tuple[list[str], set[str]]:
     licence files its sources name that aren't there."""
     folder = folder_of(package)
     said = " ".join(" ".join(own).lower().split())
-    notices, named, there = {}, set(), set()
+    notices, named = {}, set()
+    there = {p.name.lower() for p in at_root(package)}
     for above, folders, files in os.walk(folder):
         if Path(above) == folder:
             folders[:] = [f for f in folders if f not in NOT_BUILT]

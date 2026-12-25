@@ -5,8 +5,7 @@ version = 4
 [[package]]
 name = "accesskit"
 version = "0.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "uuid",
 ]
@@ -14,8 +13,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.21.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24f5baf62e34a4a6c30e3d697e4782f821a7337049c44c3b40576a27dfbb580d"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -28,8 +26,7 @@ dependencies = [
 [[package]]
 name = "accesskit_consumer"
 version = "0.39.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "hashbrown",
@@ -38,8 +35,7 @@ dependencies = [
 [[package]]
 name = "accesskit_ios"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5280724673bbfa8b30a838c013500b719392989be3b97c5a9964062c252c232"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -52,8 +48,7 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "123828ceeec755b05255e3976cb0852993202de98a0626c97dd8d34246991f84"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -66,8 +61,7 @@ dependencies = [
 [[package]]
 name = "accesskit_unix"
 version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "accesskit_atspi_common",
@@ -84,12 +78,12 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.35.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498668b90da9995302a0055aaecad4756932333da2ddef6baee1c00844c430fc"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
  "hashbrown",
+ "log",
  "static_assertions",
  "windows",
  "windows-core",
@@ -98,8 +92,7 @@ dependencies = [
 [[package]]
 name = "accesskit_winit"
 version = "0.34.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd4ab4437b520ff03088fbe48676a11e7d44a929535e64b31432c1073e48dbcc"
+source = "git+https://github.com/anefzaoui/accesskit.git?rev=720b909ce7082f12d83edd4841c18aef3c0790ef#720b909ce7082f12d83edd4841c18aef3c0790ef"
 dependencies = [
  "accesskit",
  "accesskit_ios",

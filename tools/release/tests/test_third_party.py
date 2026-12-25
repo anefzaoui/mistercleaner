@@ -133,6 +133,20 @@ class WhereTheTextIs(Made):
         self.assertIn("of the repository", text)
         self.assertNotIn("somebody else", text)
 
+    def test_a_file_the_source_names_may_be_at_the_repository_s_root(self):
+        self.crate("a", {"src/lib.rs": "// The licence is in the LICENSE.somewhere file."}, source="git+https://x",
+                   at="git/repo-1/abc/crates/a")
+        checkout = self.root / "git" / "repo-1" / "abc"
+        (checkout / ".git").mkdir()
+        (checkout / "LICENSE").write_text("x")
+        with self.assertRaises(tp.Missing):
+            self.text()
+        (checkout / "LICENSE.somewhere").write_text("Somewhere's terms")
+        self.assertEqual(self.text().count("Somewhere's terms"), 1)
+        # A row for it isn't needed then.
+        with self.assertRaises(tp.Missing):
+            self.text(given={("a", "LICENSE.somewhere"): checkout / "LICENSE"})
+
     def test_the_fonts_texts_are_named_files(self):
         fonts = {f: f"of {f}" for f in tp.ALSO["epaint_default_fonts"]}
         self.crate("epaint_default_fonts", {"LICENSE": "x", **fonts})
