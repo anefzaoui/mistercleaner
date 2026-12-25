@@ -976,7 +976,7 @@ mod tests {
                 if done(self) {
                     return;
                 }
-                assert!(Instant::now() < end, "never {what}");
+                assert!(Instant::now() < end, "never {what}: {:?}", self.said);
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
