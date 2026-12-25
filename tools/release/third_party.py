@@ -143,15 +143,19 @@ def is_text(path: Path, base: Path) -> bool:
 
 def at_root(package: dict) -> list[Path]:
     """The licence files at the root of the git repository a crate is from, where a workspace keeps
-    them; none for a crate from elsewhere."""
-    folder, files = folder_of(package), []
-    if package["source"].startswith("git+"):
-        top = next((d for d in (folder, *folder.parents) if (d / ".git").exists()), folder)
-        for entry in sorted(top.iterdir()):
-            if entry.is_file() and is_text(entry, top):
-                files.append(entry)
-            elif entry.is_dir() and FOLDER.fullmatch(entry.name):
-                files += sorted(p for p in entry.rglob("*") if p.is_file() and is_text(p, top))
+    them; none for a crate from elsewhere. Beside a licence there, a folder of licences is for what
+    other parts of the repository bring: of it only the texts named as the crate's own licence
+    (LICENSES/OFL-1.1.txt). A crate whose sources name another one of them is stopped, not passed."""
+    folder = folder_of(package)
+    if not package["source"].startswith("git+"):
+        return []
+    top = next((d for d in (folder, *folder.parents) if (d / ".git").exists()), folder)
+    entries = sorted(top.iterdir())
+    files = [p for p in entries if p.is_file() and is_text(p, top)]
+    for entry in entries:
+        if entry.is_dir() and FOLDER.fullmatch(entry.name):
+            inside = [p for p in sorted(entry.rglob("*")) if p.is_file() and is_text(p, top)]
+            files += [p for p in inside if not files or p.parent == entry and offers(package, p.stem)]
     return files
 
 

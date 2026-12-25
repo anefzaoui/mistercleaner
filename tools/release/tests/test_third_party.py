@@ -133,6 +133,22 @@ class WhereTheTextIs(Made):
         self.assertIn("of the repository", text)
         self.assertNotIn("somebody else", text)
 
+    def test_a_repository_s_folder_of_licences_is_for_other_parts_of_it(self):
+        """Once its own licence lies beside that folder: only the texts of the crate's licence are taken."""
+        checkout = self.root / "git" / "repo-1" / "abc"
+        self.crate("a", licence="MIT AND OFL-1.1", source="git+https://x", at="git/repo-1/abc/crates/a")
+        (checkout / ".git").mkdir()
+        (checkout / "licenses/reader").mkdir(parents=True)
+        (checkout / "licenses/OFL-1.1.txt").write_text("of the font")
+        (checkout / "licenses/reader/MPL-2.0.txt").write_text("of a reader that isn't built in")
+        # The folder is all there is.
+        self.assertIn("of a reader", self.text())
+        (checkout / "LICENSE").write_text("of the repository")
+        text = self.text()
+        for there in ("of the repository", "of the font"):
+            self.assertIn(there, text)
+        self.assertNotIn("of a reader", text)
+
     def test_a_file_the_source_names_may_be_at_the_repository_s_root(self):
         self.crate("a", {"src/lib.rs": "// The licence is in the LICENSE.somewhere file."}, source="git+https://x",
                    at="git/repo-1/abc/crates/a")
