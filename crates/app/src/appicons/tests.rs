@@ -318,7 +318,14 @@ fn a_package_is_a_name_never_a_path() {
     }
     // Never read as a folder, even when given one.
     let tmp = tempfile::tempdir().unwrap();
-    assert!(load(&Source::Package(tmp.path().display().to_string()), 32).is_none());
+    assert!(
+        load(
+            &Source::Package(tmp.path().display().to_string()),
+            32,
+            false
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -416,6 +423,7 @@ fn the_cache_key_includes_the_size() {
     let a = Key {
         source: Source::Stock(Stock::RecycleBin),
         px: 32,
+        dark: false,
     };
     let b = Key {
         px: 40,
@@ -432,7 +440,7 @@ fn the_cache_key_includes_the_size() {
 static FAKE_LOADS: AtomicUsize = AtomicUsize::new(0);
 
 /// A source "has" an icon of its size unless it is a missing file; the pixels say their size.
-fn fake_load(s: &Source, px: u32) -> Option<Pixels> {
+fn fake_load(s: &Source, px: u32, _: bool) -> Option<Pixels> {
     FAKE_LOADS.fetch_add(1, Ordering::SeqCst);
     if matches!(s, Source::File { path, .. } if path.ends_with("missing.exe")) {
         return None;
@@ -454,10 +462,10 @@ static LOADED_QUIETLY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8
 
 /// [`fake_load`], noting its thread's error mode.
 #[cfg(windows)]
-fn quiet_load(s: &Source, px: u32) -> Option<Pixels> {
+fn quiet_load(s: &Source, px: u32, dark: bool) -> Option<Pixels> {
     let quiet = crate::win32::thread_errors_are_quiet();
     LOADED_QUIETLY.store(if quiet { 1 } else { 2 }, Ordering::SeqCst);
-    fake_load(s, px)
+    fake_load(s, px, dark)
 }
 
 /// The loader's thread reads with both of the quiet flags set: a program on a drive with no
@@ -469,6 +477,7 @@ fn the_loaders_thread_fails_a_drive_without_media_quietly() {
     let key = Key {
         source: Source::Stock(Stock::Folder),
         px: 16,
+        dark: false,
     };
     assert_eq!(l.status(&key), Status::Loading);
     assert!(l.settle(WAIT));
@@ -481,6 +490,7 @@ fn each_size_is_read_once_and_kept_apart() {
     let key = |px| Key {
         source: Source::Stock(Stock::Folder),
         px,
+        dark: false,
     };
     // The first ask queues it; the thread reads it, not the caller.
     assert_eq!(l.status(&key(32)), Status::Loading);
@@ -506,6 +516,7 @@ fn a_source_without_an_icon_is_remembered_as_missing() {
             index: 0,
         },
         px: 16,
+        dark: false,
     };
     l.status(&key);
     assert!(l.settle(WAIT));
@@ -520,6 +531,7 @@ fn the_cache_keeps_to_its_budget_dropping_the_least_used() {
     let key = |i: u32| Key {
         source: Source::DeviceClass(i as u128),
         px: 16,
+        dark: false,
     };
     l.status(&key(1));
     l.status(&key(2));
@@ -546,6 +558,7 @@ fn the_number_of_entries_is_bounded_too() {
                 index: 0,
             },
             px: 16,
+            dark: false,
         });
         assert!(l.settle(WAIT));
     }
@@ -565,6 +578,7 @@ fn a_thread_that_wont_start_leaves_our_own_icons_and_no_deadlock() {
         let key = Key {
             source: Source::Stock(Stock::Folder),
             px: 32,
+            dark: false,
         };
         let first = l.status(&key);
         let then = l.status(&key);
@@ -601,6 +615,7 @@ fn the_thread_ends_once_the_loader_is_gone() {
     l.status(&Key {
         source: Source::Stock(Stock::Folder),
         px: 16,
+        dark: false,
     });
     assert!(l.settle(WAIT));
     assert_eq!(
@@ -648,7 +663,7 @@ fn an_item_is_resolved_on_the_loaders_thread_once() {
     );
 }
 
-fn panicking_load(_: &Source, _: u32) -> Option<Pixels> {
+fn panicking_load(_: &Source, _: u32, _: bool) -> Option<Pixels> {
     panic!("a damaged file");
 }
 
@@ -658,6 +673,7 @@ fn a_read_that_panics_counts_as_no_icon_and_the_thread_goes_on() {
     let key = |px| Key {
         source: Source::Stock(Stock::Folder),
         px,
+        dark: false,
     };
     l.status(&key(16));
     l.status(&key(32));
@@ -679,6 +695,61 @@ fn resolved_items_are_bounded_too() {
         assert!(l.settle(WAIT));
     }
     assert!(l.lock().chains.len() <= 3);
+}
+
+/// An icon as this look has it: a package's white in the dark look, black in the light one.
+fn look_load(_: &Source, px: u32, dark: bool) -> Option<Pixels> {
+    let c = if dark { 255 } else { 0 };
+    Some(Pixels {
+        w: px,
+        h: px,
+        rgba: [c, c, c, 255].repeat((px * px) as usize),
+    })
+}
+
+/// The window's look can change while it is open: the pictures read for the other look aren't
+/// shown in the new one, and are there again when it changes back. Only a packaged app's picture
+/// depends on the look: the others are read once.
+#[test]
+fn a_kept_picture_follows_a_change_of_the_look() {
+    let resolve: fn(&Known) -> Vec<Source> = |k| match &k.package {
+        Some(p) => vec![Source::Package(p.clone())],
+        None => vec![Source::Stock(Stock::Folder)],
+    };
+    let ctx = egui::Context::default();
+    let l = Loader::new(look_load, BUDGET, 100).resolving_with(resolve);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, l.clone()));
+    let app = Known {
+        package: Some("MadeUp.App".into()),
+        ..Default::default()
+    };
+    // The texture an item is drawn with, once it is read.
+    let drawn = |k: &Known, dark: bool| {
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+                draw_in(ui, k, r, dark);
+            });
+            out.textures_delta.clear();
+            assert!(l.settle(WAIT));
+            let image = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => Some(m.texture_id),
+                _ => None,
+            });
+            if image.is_some() {
+                return image;
+            }
+        }
+        None
+    };
+    let light = drawn(&app, false).expect("the light look's picture");
+    let dark = drawn(&app, true).expect("the dark look's picture");
+    assert_ne!(light, dark);
+    assert_eq!(drawn(&app, false), Some(light));
+    assert_eq!(l.loads(), 2);
+    let folder = drawn(&Known::default(), false).expect("the folder's picture");
+    assert_eq!(drawn(&Known::default(), true), Some(folder));
+    assert_eq!(l.loads(), 3);
 }
 
 #[test]
@@ -758,6 +829,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's network connections Windows lists no device for",
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
+            "an installed program with no icon to read",
             "Debloat's apps without a picture in their package",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
@@ -770,7 +842,7 @@ fn the_generic_icons_uses_only_shrink() {
 // ---- Packaged apps' logos. ----
 
 /// The folder at `d`, to read from.
-fn root(d: &Path) -> Root {
+pub(super) fn root(d: &Path) -> Root {
     Root::new(d).expect("a plain folder")
 }
 
@@ -817,18 +889,18 @@ fn a_packages_logo_variant_fits_the_size_asked() {
     png(&a.join("AppList.targetsize-256_contrast-black.png"), 256);
     png(&a.join("Other.targetsize-32.png"), 32);
     let pick = |px| {
-        package_asset(&root(tmp.path()), r"Assets\AppList.png", px)
+        package_asset(&root(tmp.path()), r"Assets\AppList.png", px, On::Dark)
             .unwrap()
             .file_name()
             .unwrap()
             .to_string_lossy()
             .into_owned()
     };
-    // Full colour first, the smallest big enough, else the largest; never high contrast.
+    // Made for no plate first, the smallest big enough, else the largest; never high contrast.
     assert_eq!(pick(24), "AppList.targetsize-32_altform-unplated.png");
     assert_eq!(pick(40), "AppList.targetsize-64_altform-unplated.png");
     assert_eq!(pick(128), "AppList.targetsize-64_altform-unplated.png");
-    // Without full-colour variants: the plain ones and scales, by size.
+    // Without such variants: the plain ones and scales, by size.
     for f in ["32_altform-unplated", "64_altform-unplated"] {
         std::fs::remove_file(a.join(format!("AppList.targetsize-{f}.png"))).unwrap();
     }
@@ -847,13 +919,11 @@ fn a_package_folder_gives_its_logo_through_its_manifest() {
     .unwrap();
     png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
     let r = root(tmp.path());
-    let logo = package_logo(&r, 32).unwrap();
-    assert!(logo.ends_with("L.targetsize-32.png"));
-    let p = png_file(&r, &logo).map(|p| fit(p, 32)).unwrap();
+    let p = plate::picture(&r, 32, false).unwrap();
     assert_eq!((p.w, p.h), (32, 32));
     assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
     // No manifest: nothing.
-    assert!(package_logo(&root(&tmp.path().join("Assets")), 32).is_none());
+    assert!(plate::picture(&root(&tmp.path().join("Assets")), 32, false).is_none());
 }
 
 // ---- Browser extensions' icons. ----
@@ -949,7 +1019,7 @@ fn a_manifests_path_never_leads_out_of_its_folder() {
         r#"<x Square44x44Logo="..\outside.png"/>"#,
     )
     .unwrap();
-    assert!(package_logo(&root(&ext), 16).is_none());
+    assert!(plate::picture(&root(&ext), 16, false).is_none());
 }
 
 #[test]
@@ -1009,7 +1079,7 @@ fn an_extensions_icon_loads_at_the_size_asked() {
         profile: tmp.path().into(),
         id: "abc".into(),
     };
-    let p = load(&source, 40).unwrap();
+    let p = load(&source, 40, false).unwrap();
     assert_eq!((p.w, p.h), (40, 40));
     // An id that is a path reads nothing.
     for id in ["..", r"..\abc", "a/b", ""] {
@@ -1017,7 +1087,7 @@ fn an_extensions_icon_loads_at_the_size_asked() {
             profile: tmp.path().into(),
             id: id.into(),
         };
-        assert!(load(&source, 40).is_none(), "{id}");
+        assert!(load(&source, 40, false).is_none(), "{id}");
     }
 }
 
@@ -1136,8 +1206,9 @@ fn notepad_and_the_recycle_bin_load_at_32_and_64_px() {
         index: 0,
     };
     for px in [32, 64] {
-        looks_like_an_icon(&load(&notepad, px).expect("notepad's icon"), px);
-        let bin = load(&Source::Stock(Stock::RecycleBin), px).expect("the Recycle Bin's icon");
+        looks_like_an_icon(&load(&notepad, px, false).expect("notepad's icon"), px);
+        let bin =
+            load(&Source::Stock(Stock::RecycleBin), px, false).expect("the Recycle Bin's icon");
         looks_like_an_icon(&bin, px);
     }
     // Through the loader's thread too.
@@ -1145,6 +1216,7 @@ fn notepad_and_the_recycle_bin_load_at_32_and_64_px() {
     let key = Key {
         source: Source::Stock(Stock::RecycleBin),
         px: 32,
+        dark: false,
     };
     l.status(&key);
     assert!(l.settle(WAIT));
@@ -1164,31 +1236,32 @@ fn the_shell_is_asked_only_for_files_that_hold_their_icon() {
     ] {
         let f = tmp.path().join(name);
         std::fs::write(&f, "x").unwrap();
-        assert!(load(&Source::Shell(f), 32).is_none(), "{name}");
+        assert!(load(&Source::Shell(f), 32, false).is_none(), "{name}");
     }
     // Nor a folder (its desktop.ini may point elsewhere).
-    assert!(load(&Source::Shell(tmp.path().into()), 32).is_none());
+    assert!(load(&Source::Shell(tmp.path().into()), 32, false).is_none());
     // A network path, never.
-    assert!(load(&Source::Shell(p(r"\\host\share\a.exe")), 32).is_none());
+    assert!(load(&Source::Shell(p(r"\\host\share\a.exe")), 32, false).is_none());
     assert!(
         load(
             &Source::File {
                 path: p(r"\\host\share\a.exe"),
                 index: 0
             },
-            32
+            32,
+            false,
         )
         .is_none()
     );
     // A program: its own icon, as the shell shows it.
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let notepad = PathBuf::from(format!(r"{root}\notepad.exe"));
-    looks_like_an_icon(&load(&Source::Shell(notepad), 32).unwrap(), 32);
+    looks_like_an_icon(&load(&Source::Shell(notepad), 32, false).unwrap(), 32);
 }
 
 #[cfg(windows)]
 #[test]
 fn the_disk_drive_class_loads() {
-    let p = load(&Source::DeviceClass(DISK_DRIVES), 32).expect("the disk drives' icon");
+    let p = load(&Source::DeviceClass(DISK_DRIVES), 32, false).expect("the disk drives' icon");
     looks_like_an_icon(&p, 32);
 }

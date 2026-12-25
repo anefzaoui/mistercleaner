@@ -1,7 +1,8 @@
 //! The crash report window. On the start after a crash, a freeze or an exit nothing explained,
 //! the app offers the report the monitor saved (crash.rs): what happened, the report itself to
-//! read, select and copy, and Report on GitHub, which opens a new issue filled in with it in the
-//! browser. Nothing is ever sent by itself: the person reads it, and sends it or not.
+//! read, select and copy, and Report on GitHub, which opens the empty form of a new issue in the
+//! browser, to paste it into. Nothing is ever sent by itself: the person reads it, and sends it or
+//! not.
 //!
 //! Each report is offered once (`offered.txt` in the crashes folder lists those already shown);
 //! the others stay in the folder, which the window opens.
@@ -17,9 +18,8 @@ const MAX_TEXT: u64 = 1024 * 1024;
 /// The list of reports offered is read this far at most (a few hundred names).
 const MAX_OFFERED: u64 = 64 * 1024;
 
-/// A field read from a report (its description, signature, version, system, time) is kept to
-/// this many bytes, cut at a character: the window draws it on one line and the issue's address
-/// carries it, which a file of any length mustn't break.
+/// A field read from a report (its description, signature, time) is kept to this many bytes, cut at
+/// a character: the window draws it on one line, which a file of any length mustn't break.
 const MAX_FIELD: usize = 160;
 
 /// `s` cut to at most `max` bytes, at a character.
@@ -46,10 +46,6 @@ pub struct Report {
     pub signature: String,
     /// When it happened (RFC 3339, UTC).
     pub time: String,
-    /// "0.1.0 (commit), 64-bit program (x86_64)", from the report's system details.
-    pub version: String,
-    /// "Windows 11 Pro 64-bit (24H2, build 26100)".
-    pub system: String,
 }
 
 impl Report {
@@ -65,19 +61,9 @@ impl Report {
             description: field("Description:"),
             signature: field("Signature:"),
             time: field("Time:"),
-            version: field("Mister Cleaner:"),
-            system: field("System:"),
             path,
             text,
         }
-    }
-
-    /// The report's file name (`2026-12-17_10-00-00-crash.txt`), kept to [`MAX_FIELD`] bytes.
-    pub fn file_name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|n| clip(&n.to_string_lossy(), MAX_FIELD).to_owned())
-            .unwrap_or_default()
     }
 
     /// When, as people read it: "2026-12-17 10:00 UTC".
@@ -150,102 +136,14 @@ pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     Some((Report::parse(path, text), new.len() - 1))
 }
 
-/// Where reports go: a new issue on the project's bug form (`.github/ISSUE_TEMPLATE/bug.yml`).
-pub const REPO: &str = "anefzaoui/mistercleaner";
+/// Where reports go: a new issue on the project's bug form (`.github/ISSUE_TEMPLATE/bug.yml`), empty.
+/// Nothing of the report is in the address, not even its first line: GitHub gets an address as the
+/// page opens, before the person has decided anything, and the browser keeps it.
+const NEW_ISSUE: &str = "https://github.com/anefzaoui/mistercleaner/issues/new?template=bug.yml";
 
-/// The form's address is kept under this, the report cut at a line to fit (the whole one is the
-/// `.txt` to attach). The desktop's shell opens it (win32.rs, `open_as_desktop`), and Windows'
-/// shell and URL functions are documented for addresses of up to 2083 characters
-/// (`INTERNET_MAX_URL_LENGTH`, Windows 7 too); GitHub takes longer ones, but a longer address
-/// may not reach the browser whole.
-pub const URL_BUDGET: usize = 2000;
-
-/// `s` for a URL's query: every byte but the unreserved ones (RFC 3986) as `%XX`.
-fn enc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// A new issue on the bug form, filled from `report`: its title, version and system, what
-/// happened (the description, the signature, the file), and as much of the report as fits in
-/// [`URL_BUDGET`] as the log, cut at a line. True when it was cut: the person attaches the file.
-/// Each field goes in to [`URL_FIELD`] bytes; if they are so long (or so far from plain ASCII)
-/// that no room is left for the log, they go in shorter still, so the address always fits.
-pub fn new_issue_url(report: &Report) -> (String, bool) {
-    issue_url(report, URL_FIELD)
-        .or_else(|| issue_url(report, URL_FIELD_SHORT))
-        .unwrap_or_else(|| {
-            let bare = format!("https://github.com/{REPO}/issues/new?template=bug.yml");
-            (bare, true)
-        })
-}
-
-/// A field's most bytes in the issue's address, and the fallback when even that leaves no room.
-const URL_FIELD: usize = 100;
-const URL_FIELD_SHORT: usize = 24;
-
-/// [`new_issue_url`] with each field cut to `cap` bytes; None when they leave the log no room.
-fn issue_url(report: &Report, cap: usize) -> Option<(String, bool)> {
-    let file = report.file_name();
-    let file = clip(&file, cap);
-    let or = |v: &str, other: String| {
-        let v = clip(v, cap);
-        if v.is_empty() { other } else { v.to_owned() }
-    };
-    let version = or(&report.version, mcl_version::Version::current().display());
-    let system = or(&report.system, "Windows".to_owned());
-    let description = or(&report.description, "Mister Cleaner crashed".to_owned());
-    let signature = clip(&report.signature, cap);
-    let what = |cut: bool| {
-        let mut w = format!("{description}.\n\nSignature: {signature}\nReport: {file}\n");
-        if cut {
-            w.push_str(
-                "\nThe report below is cut to fit in the link: the whole one is attached, or pasted at the end.\n",
-            );
-        }
-        w
-    };
-    let head = |cut: bool| {
-        format!(
-            "https://github.com/{REPO}/issues/new?template=bug.yml&title={}&version={}&system={}&what={}&expected={}&log=",
-            enc(&format!("Crash report: {signature}")),
-            enc(&version),
-            enc(&system),
-            enc(&what(cut)),
-            enc("Mister Cleaner keeps working."),
-        )
-    };
-    let fenced = |body: &str| format!("```\n{body}\n```\n");
-    let whole = head(false) + &enc(&fenced(report.text.trim_end()));
-    if whole.len() <= URL_BUDGET {
-        return Some((whole, false));
-    }
-    let head = head(true);
-    // Room for a few lines at least, or the fields are too long.
-    let room = URL_BUDGET.checked_sub(head.len() + enc(&fenced("")).len())?;
-    if room < URL_BUDGET / 4 {
-        return None;
-    }
-    let mut kept = String::new();
-    let mut used = 0;
-    for line in report.text.lines() {
-        let l = enc(&format!("{line}\n"));
-        if used + l.len() > room {
-            break;
-        }
-        used += l.len();
-        kept.push_str(line);
-        kept.push('\n');
-    }
-    Some((head + &enc(&fenced(kept.trim_end())), true))
-}
+/// A report with more characters doesn't go whole into an issue (GitHub takes 65,536, and the form's
+/// other fields need some): the window says that its first part is enough.
+const PASTES_WHOLE: usize = 60_000;
 
 /// The report window's state.
 #[derive(Debug)]
@@ -253,13 +151,13 @@ pub struct Offer {
     pub report: Report,
     /// Other reports not offered before, left in the folder.
     pub more: usize,
-    /// The issue's address, and whether the report had to be cut for it.
-    url: String,
-    pub cut: bool,
+    /// The report is longer than an issue takes ([`PASTES_WHOLE`]).
+    pub long: bool,
+    /// A memory dump is in the reports' folder, this report's or an older one's: the window leads to
+    /// that folder, and says not to give it away.
+    pub dump: bool,
     /// The report was copied (the button says so).
     pub copied: bool,
-    /// Report on GitHub was clicked (the window then says to attach the file when it was cut).
-    pub reported: bool,
     /// The browser or the folder is being opened (by the desktop's shell, on a thread of the
     /// app's): what, and the answer to come (true: opened).
     opening: Option<(Opened, std::sync::mpsc::Receiver<bool>)>,
@@ -269,7 +167,7 @@ pub struct Offer {
     /// The issue's address was copied (Copy link).
     pub link_copied: bool,
     /// The report is where only administrators can open it (a copy started as one): the desktop
-    /// can't open the folder, nor the browser attach the file. The window says where it is.
+    /// can't open the folder. The window says where it is.
     pub closed: bool,
     /// The folder's path was copied (Copy path).
     pub path_copied: bool,
@@ -309,14 +207,12 @@ pub enum Effect {
 
 impl Offer {
     pub fn new(report: Report, more: usize) -> Offer {
-        let (url, cut) = new_issue_url(&report);
         Offer {
+            long: report.text.chars().count() > PASTES_WHOLE,
+            dump: report.path.parent().is_some_and(has_dump),
             report,
             more,
-            url,
-            cut,
             copied: false,
-            reported: false,
             opening: None,
             unopened: None,
             link_copied: false,
@@ -365,12 +261,9 @@ impl Offer {
             // The browser couldn't be opened from here: the link is copied instead, to paste.
             Action::Report if self.unopened == Some(Opened::Link) => {
                 self.link_copied = true;
-                Effect::Copy(self.url.clone())
+                Effect::Copy(NEW_ISSUE.to_owned())
             }
-            Action::Report => {
-                self.reported = true;
-                Effect::OpenUrl(self.url.clone())
-            }
+            Action::Report => Effect::OpenUrl(NEW_ISSUE.to_owned()),
             Action::Copy => {
                 self.copied = true;
                 Effect::Copy(self.report.text.clone())
@@ -398,6 +291,7 @@ pub fn example(crashes: &Path, closed: bool) -> Offer {
     let report = Report::parse(crashes.join("example-panic.txt"), text);
     Offer {
         closed: closed || mcl_ipc::in_elevated_place(),
+        dump: true,
         ..Offer::new(report, 2)
     }
 }
@@ -490,6 +384,27 @@ const HEADING: Style = Style {
     underline: false,
 };
 
+/// Does `folder` hold a memory dump?
+fn has_dump(folder: &std::path::Path) -> bool {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files
+        .map(|f| f.path())
+        .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dmp")))
+}
+
+/// What the window says above the report.
+const SAID: [&str; 4] = [
+    "A report of what went wrong was saved on this computer. Nothing has been sent.",
+    "To help fix it, click Copy report, then Report on GitHub, and paste it into the form that opens.",
+    "The form opens empty. What you put there goes to GitHub, and is public once you submit it.",
+    "The report names your Windows, processor, this program's folder and what loads into it, and has the log's last lines.",
+];
+
+/// What it says when a memory dump is in the report's folder. Explorer may hide both files' endings, so
+/// it doesn't tell the two apart: nothing from the folder has to be attached.
+const DUMP: &str =
+    "Don't attach files from the report's folder: a .dmp file there can hold private data.";
+
 /// Draw the report window over `full` (the main window's client area), the main window dimmed
 /// and out of reach behind it. What the person asked for, if anything, comes back for the app to
 /// do.
@@ -546,18 +461,13 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         t.header_sub,
         t.header_bg,
     );
-    let lines = [
-        "A report of what went wrong was saved on this computer. Nothing has been sent.",
-        "To help fix it, click Report on GitHub: your browser opens a new issue with the report filled in.",
-        "You can read and change it there before you submit it.",
-    ];
-    for (i, l) in lines.iter().enumerate() {
+    for (i, l) in SAID.iter().enumerate() {
         text::draw(ui, at(PAD, 54.0 + 18.0 * i as f32), l, UI, t.text, bg);
     }
-    let label = text::draw(ui, at(PAD, 114.0), "Signature:", UI_BOLD, t.text, bg);
+    let label = text::draw(ui, at(PAD, 132.0), "Signature:", UI_BOLD, t.text, bg);
     text::draw(
         ui,
-        pos2(label.max.x + 6.0, r.min.y + 114.0),
+        pos2(label.max.x + 6.0, r.min.y + 132.0),
         &offer.report.signature,
         UI,
         t.text,
@@ -581,18 +491,13 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         // A line of its own: beside the words, its end wouldn't fit.
         notes.push(offer.folder().display().to_string());
     }
-    let cut_note = notes.len();
-    if offer.cut && offer.closed {
-        notes.push(
-            "Too long for a link: only its start is filled in. Please copy the report and paste it \
-             into the issue."
-                .to_owned(),
-        );
-    } else if offer.cut {
-        notes.push(format!(
-            "Too long for a link: only its start is filled in. Please attach {} to the issue.",
-            offer.report.file_name()
-        ));
+    if offer.dump {
+        notes.push(DUMP.to_owned());
+    }
+    // These the person has to know; what follows is less.
+    let must = notes.len();
+    if offer.long {
+        notes.push("The report is too long for one issue: its first part is enough.".to_owned());
     }
     match offer.more {
         0 => {}
@@ -602,7 +507,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
     // The report, to read, select and copy, taking the room the notes leave.
     let bottom = r.max.y - PAD - BUTTON.1;
     let notes_top = bottom - 12.0 - 18.0 * notes.len() as f32;
-    let report = Rect::from_min_max(at(PAD, 136.0), pos2(r.max.x - PAD, notes_top - 8.0));
+    let report = Rect::from_min_max(at(PAD, 154.0), pos2(r.max.x - PAD, notes_top - 8.0));
     report_box(ui, report, &offer.report.text);
     // A long note (a folder's path) ends at the window's margin.
     let mut notes_ui = ui.new_child(egui::UiBuilder::new().max_rect(r));
@@ -611,8 +516,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         pos2(r.max.x - PAD, bottom),
     ));
     for (i, n) in notes.iter().enumerate() {
-        let said = (i == cut_note && offer.cut && offer.reported) || i < cut_note;
-        let fg = if said { t.text } else { t.text_dim };
+        let fg = if i < must { t.text } else { t.text_dim };
         text::draw(
             &notes_ui,
             pos2(r.min.x + PAD, notes_top + 18.0 * i as f32),
@@ -728,33 +632,6 @@ fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
 mod tests {
     use super::*;
 
-    /// A URL's query value decoded back.
-    fn dec(s: &str) -> String {
-        let b = s.as_bytes();
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < b.len() {
-            if b[i] == b'%' {
-                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
-                i += 3;
-            } else {
-                out.push(b[i]);
-                i += 1;
-            }
-        }
-        String::from_utf8(out).unwrap()
-    }
-
-    /// The value of `name` in `url`'s query, decoded.
-    fn field(url: &str, name: &str) -> String {
-        let query = url.split_once('?').unwrap().1;
-        let raw = query
-            .split('&')
-            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
-            .unwrap_or_else(|| panic!("no {name} in {url}"));
-        dec(raw)
-    }
-
     fn report(name: &str, body_lines: usize) -> Report {
         let mut text = String::from(
             "---- Mister Cleaner crash report ----\n// Sorry about that.\n\nTime: 2026-12-17T09:41:07Z\nDescription: The window stopped responding\nSignature: freeze in mcl_app::pages::show\n\n",
@@ -773,75 +650,82 @@ mod tests {
         let r = report("2026-12-17_09-41-07-freeze.txt", 3);
         assert_eq!(r.description, "The window stopped responding");
         assert_eq!(r.signature, "freeze in mcl_app::pages::show");
-        assert_eq!(r.version, "0.1.0 (abc123), 32-bit program (x86)");
-        assert_eq!(r.system, "Windows 7 Professional 64-bit (build 7601)");
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");
-        assert_eq!(r.file_name(), "2026-12-17_09-41-07-freeze.txt");
         // A report without those lines still opens, with nothing filled in.
         let bare = Report::parse("x.txt".into(), "nothing here".into());
         assert_eq!(bare.signature, "");
         assert_eq!(bare.when(), "");
     }
 
-    /// A short report goes in whole, every field of the bug form filled and readable back.
+    /// Report on GitHub opens the same address whatever the report holds: none of it goes to GitHub,
+    /// or into the browser's history, before the person puts it there.
     #[test]
-    fn a_short_report_goes_whole_into_the_issue() {
-        let r = report("2026-12-17_09-41-07-freeze.txt", 5);
-        let (url, cut) = new_issue_url(&r);
-        assert!(!cut);
-        assert!(url.len() <= URL_BUDGET);
-        assert!(url.starts_with(&format!(
-            "https://github.com/{REPO}/issues/new?template=bug.yml&"
-        )));
-        assert_eq!(
-            field(&url, "title"),
-            "Crash report: freeze in mcl_app::pages::show"
-        );
-        assert_eq!(
-            field(&url, "version"),
-            "0.1.0 (abc123), 32-bit program (x86)"
-        );
-        assert!(field(&url, "system").starts_with("Windows 7"));
-        let what = field(&url, "what");
-        assert!(what.contains("The window stopped responding"), "{what}");
-        assert!(what.contains("2026-12-17_09-41-07-freeze.txt"), "{what}");
-        assert!(!what.contains("attached"), "{what}");
-        let log = field(&url, "log");
-        assert_eq!(log, format!("```\n{}\n```\n", r.text.trim_end()));
-        // Characters that mean something in a query are encoded: none is left bare.
-        let query = url.split_once('?').unwrap().1;
-        for kv in query.split('&') {
-            let (_, v) = kv.split_once('=').unwrap();
-            assert!(
-                v.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(&b)),
-                "{v}"
-            );
+    fn nothing_of_the_report_is_in_the_address() {
+        for lines in [0, 5, 3000] {
+            let mut offer = Offer::new(report("2026-12-17_09-41-07-freeze.txt", lines), 0);
+            let want = "https://github.com/anefzaoui/mistercleaner/issues/new?template=bug.yml";
+            assert_eq!(offer.act(Action::Report), Effect::OpenUrl(want.into()));
+            // Nor in the link to copy when the browser couldn't be opened.
+            offer.unopened = Some(Opened::Link);
+            assert_eq!(offer.act(Action::Report), Effect::Copy(want.into()));
         }
     }
 
-    /// A long report is cut at a line to keep the address within GitHub's limit, and the issue
-    /// says the whole file is attached; the window then asks for it.
+    /// What the window draws for `offer`.
+    #[cfg(windows)]
+    fn drawn(offer: &mut Offer) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1008.0, 751.0))),
+            ..Default::default()
+        };
+        text::take_drawn();
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, ui.max_rect(), offer);
+        });
+        out.textures_delta.clear();
+        text::take_drawn().into_iter().map(|d| d.text).collect()
+    }
+
+    /// The window warns of a memory dump exactly when there is one, says before anything is opened
+    /// that the issue is public, and each line fits.
+    #[cfg(windows)]
     #[test]
-    fn a_long_report_is_cut_to_fit_the_address() {
-        let r = report("2026-12-17_09-41-07-freeze.txt", 3000);
-        let (url, cut) = new_issue_url(&r);
-        assert!(cut);
-        assert!(url.len() <= URL_BUDGET, "{}", url.len());
-        // Most of the room is used: the cut isn't far too early.
-        assert!(url.len() > URL_BUDGET - 200, "{}", url.len());
-        let log = field(&url, "log");
-        assert!(log.starts_with("```\n---- Mister Cleaner crash report ----\n"));
-        assert!(log.ends_with("\n```\n"));
-        // Whole lines only, each one of the report's.
-        let body = log.trim_start_matches("```\n").trim_end_matches("\n```\n");
-        for line in body.lines() {
-            assert!(r.text.lines().any(|l| l == line), "{line:?}");
-        }
-        assert!(field(&url, "what").contains("the whole one is attached"));
-        let mut offer = Offer::new(r, 0);
-        assert!(offer.cut);
-        assert_eq!(offer.act(Action::Report), Effect::OpenUrl(url));
+    fn the_window_warns_of_a_dump_in_the_reports_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let made = |lines| {
+            let r = report("2026-12-17_09-41-07-crash.txt", lines);
+            let path = tmp.path().join("2026-12-17_09-41-07-crash.txt");
+            Offer::new(Report { path, ..r }, 0)
+        };
+        let without = drawn(&mut made(3));
+        assert!(!without.iter().any(|l| l == DUMP), "{without:?}");
+        assert!(
+            without
+                .iter()
+                .any(|l| l.contains("is public once you submit it"))
+        );
+        // The whole sentence: the log's lines stand in the middle of a report, not at its end.
+        let names = "The report names your Windows, processor, this program's folder and what loads into \
+                     it, and has the log's last lines.";
+        assert!(without.iter().any(|l| l == names), "{without:?}");
+        // An older report's: the window leads to its folder too.
+        std::fs::write(tmp.path().join("2026-12-02_18-20-00-crash.dmp"), b"MDMP").unwrap();
+        let with = drawn(&mut made(3));
+        assert!(with.iter().any(|l| l == DUMP), "{with:?}");
+        assert!(!with.iter().any(|l| l.contains("too long")), "{with:?}");
+        assert!(
+            drawn(&mut made(3000))
+                .iter()
+                .any(|l| l.contains("too long"))
+        );
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            for line in SAID.iter().chain([&DUMP]) {
+                let w = text::width(ui, line, UI);
+                assert!(w <= SIZE.0 - 2.0 * PAD, "{w}: {line}");
+            }
+        });
+        out.textures_delta.clear();
     }
 
     /// Each button does its one thing, and the window remembers a copy and a report.
@@ -850,14 +734,13 @@ mod tests {
         let r = report("2026-12-17_09-41-07-freeze.txt", 3);
         let text = r.text.clone();
         let mut offer = Offer::new(r, 2);
-        assert!(!offer.copied && !offer.reported && !offer.cut);
+        assert!(!offer.copied && !offer.long && !offer.dump);
         assert_eq!(offer.act(Action::Copy), Effect::Copy(text));
         assert!(offer.copied);
         match offer.act(Action::Report) {
             Effect::OpenUrl(url) => assert!(url.starts_with("https://github.com/")),
             other => panic!("{other:?}"),
         }
-        assert!(offer.reported);
         assert_eq!(
             offer.act(Action::OpenFolder),
             Effect::OpenFolder(PathBuf::from(r"E:\data\crashes"))
@@ -907,22 +790,17 @@ mod tests {
     }
 
     /// A report's fields are kept short whatever the file holds (a line of 100 kB, characters
-    /// of several bytes), and the address stays within its budget even then.
+    /// of several bytes).
     #[test]
-    fn huge_fields_stay_within_the_address() {
+    fn huge_fields_are_cut() {
         let long = "é€x".repeat(20_000);
         let text = format!(
             "Time: {long}\nDescription: {long}\nSignature: freeze in {long}\nMister Cleaner: {long}\nSystem: {long}\n"
         );
-        let name = format!("2026-{}.txt", "9".repeat(250));
-        let r = Report::parse(PathBuf::from(r"E:\data\crashes").join(name), text);
-        for f in [&r.description, &r.signature, &r.version, &r.system, &r.time] {
+        let r = Report::parse("2026-12-17_09-41-07-freeze.txt".into(), text);
+        for f in [&r.description, &r.signature, &r.time] {
             assert!(!f.is_empty() && f.len() <= MAX_FIELD, "{}", f.len());
         }
-        assert!(r.file_name().len() <= MAX_FIELD);
-        let (url, cut) = new_issue_url(&r);
-        assert!(cut);
-        assert!(url.len() <= URL_BUDGET, "{}", url.len());
     }
 
     /// A list of offered reports of any size is read only so far.
@@ -982,10 +860,6 @@ mod tests {
         let r = &offer.report;
         assert!(!r.description.is_empty() && !r.signature.is_empty());
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");
-        assert!(
-            r.version
-                .starts_with(&mcl_version::Version::current().display())
-        );
         assert!(!r.text.contains("{version}"));
         assert_eq!(offer.more, 2);
     }

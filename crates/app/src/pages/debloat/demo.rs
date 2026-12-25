@@ -55,11 +55,26 @@ pub fn search() -> String {
     var("MCL_APPS_SEARCH").unwrap_or_default()
 }
 
-/// The icon file of the made-up app `name`.
+/// The icon file of the made-up app `name`; none when it has a folder of its own.
 pub fn icon(name: &str) -> Option<String> {
     let dir = var("MCL_APPS_ICONS")?;
     var("MCL_APPS_DEMO")?;
+    let package = APPS.iter().find(|a| a.1 == name).map_or("", |a| a.0);
+    if folder(package).is_some() {
+        return None;
+    }
     Some(format!("{dir}\\{name}.ico"))
+}
+
+/// The folder of the made-up app whose package's name, or full name, is `package`: in
+/// `MCL_APPS_ICONS` too, read as an installed app's is (`MadeUp.PaperBoat\AppxManifest.xml` and
+/// the pictures it names).
+pub fn folder(package: &str) -> Option<std::path::PathBuf> {
+    let dir = var("MCL_APPS_ICONS")?;
+    var("MCL_APPS_DEMO")?;
+    let name = package.split('_').next().filter(|n| !n.is_empty())?;
+    let folder = std::path::Path::new(&dir).join(name);
+    folder.join("AppxManifest.xml").is_file().then_some(folder)
 }
 
 /// Only its entry is a package, as on a real PC.

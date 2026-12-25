@@ -1,5 +1,6 @@
 //! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them for people. (Other pages will change a PC too, such as Browser
+//! `false`: nothing in the app starts any of them for people. (Uninstall's start is there, open in a
+//! test machine only. Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
@@ -34,16 +35,22 @@ const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
 
+/// Not an act either: whether one is there that changes what is the whole computer's. The change engine
+/// asks for a restore point before each of those, of a helper run of the program (`--restore-point`),
+/// which answers nobody while this is `false`. (Startup's switch and the removal of the account's own
+/// Store apps take none: that needs an administrator.)
+pub const RESTORE_POINT: bool = CLEAN || FIX_REGISTRY || UNINSTALL;
+
 #[cfg(all(test, windows))]
 mod tests {
-    use egui::{Context, RawInput, Rect, Sense, pos2, vec2};
+    use egui::{Context, Pos2, RawInput, Rect, Sense, pos2, vec2};
 
     use super::*;
     use crate::nav::target;
     use crate::pages::{PageState, show};
 
-    /// Whether something takes a click where the page `id` draws `label` in its lower part.
-    fn takes_a_click(id: &str, label: &str) -> bool {
+    /// Whether something takes a click where the page `id` draws `label`, right of and below `from`.
+    fn takes_a_click(id: &str, label: &str, from: Pos2) -> bool {
         let (section, page) = target(id).unwrap();
         let page = page.map_or(0, |p| {
             section.pages().iter().position(|x| x.id == p).unwrap()
@@ -54,7 +61,7 @@ mod tests {
         let mut at = Vec::new();
         for _ in 0..2 {
             let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1008.0, 751.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
                 ..Default::default()
             };
             crate::text::take_drawn();
@@ -75,10 +82,10 @@ mod tests {
                 _ => None,
             }));
         }
-        // The list of a section's pages may have the same word, above.
-        at.retain(|p| p.y > 600.0);
+        // The list of a section's pages may have the same word, elsewhere.
+        at.retain(|p| p.x > from.x && p.y > from.y);
         let [at] = at[..] else {
-            panic!("{id}: one {label:?} below the page: {at:?}");
+            panic!("{id}: one {label:?} from {from:?} on: {at:?}");
         };
         ctx.viewport(|v| {
             v.prev_pass
@@ -93,15 +100,17 @@ mod tests {
     /// test is `a_closed_page_says_why_and_does_nothing`.)
     #[test]
     fn the_button_of_an_act_that_isnt_there_takes_no_click() {
-        for (id, label, there) in [
-            ("custom", "Run Cleaner", CLEAN),
-            ("registry", "Fix selected Issues...", FIX_REGISTRY),
-            ("tools/uninstall", "Uninstall", UNINSTALL),
-            ("tools/wiper", "Wipe", DELETE_FOR_GOOD),
+        let below = pos2(0.0, 600.0);
+        let beside = pos2(860.0, 60.0);
+        for (id, label, from, there) in [
+            ("custom", "Run Cleaner", below, CLEAN),
+            ("registry", "Fix selected Issues...", below, FIX_REGISTRY),
+            ("tools/uninstall", "Uninstall", beside, UNINSTALL),
+            ("tools/wiper", "Wipe", below, DELETE_FOR_GOOD),
         ] {
-            assert!(there || !takes_a_click(id, label), "{id}: {label:?}");
+            assert!(there || !takes_a_click(id, label, from), "{id}: {label:?}");
         }
         // The test does see a button that is on.
-        assert!(takes_a_click("custom", "Analyze"));
+        assert!(takes_a_click("custom", "Analyze", below));
     }
 }

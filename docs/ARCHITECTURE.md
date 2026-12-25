@@ -156,6 +156,32 @@ and its channel: another launch brings the message forward (or gets it again, wh
 closing), `/exit` closes it. The program then ends with exit code 1. A test copy
 (`MCL_NO_FOREGROUND=1`), and a copy started where nobody sees a window (by a service), only log it.
 
+Every start begins with `win32/first.rs`, before the command line is read: a library that is asked
+for by its name alone after that is looked for in Windows' folder only. A library this doesn't
+cover on Windows 7 (`UNHEEDING`) is loaded ahead, by its full path. If that fails, a copy with
+administrator rights ends (the app says so, a helper only fails) and one without them goes on (the
+app logs it, a helper writes nothing); a Windows that hasn't got the library is no failure. Windows
+loads the few the program needs from the start before any line of ours, so they are kept few: the
+others are loaded at their first use, by their full path (`build.rs`, `LATE`). The linker makes one
+table of a library's first uses only when all its import libraries spell its name alike, so
+Microsoft's are copied with ours (`one_spelling` there); `tests/late/mod.rs` and
+`tools/release/start_libraries.py` check each first use of a finished program, 32-bit and 64-bit.
+That copying accepts only a library built up as it knows them, so that one spelling is sure: with a
+Windows SDK it doesn't know, the build stops and says which library, what it expected and found and
+the SDK's version. That is this check, not a mistake in your setup: please report the message.
+`tests/start.rs` has the list of the few and fails when a dependency adds one, or when the Windows it
+runs on passes a function on to a library outside it. A library loaded by a full path of its own, as a graphics driver or another program's part in
+ours is, comes from where that path says. The window draws with Windows' own OpenGL
+(`NativeOptions::wgl_only`), loaded before the window is made; if it can't be, the message about
+graphics comes instead. A Windows 7 without update KB2533623 can't limit names to its folder: a copy
+without administrator rights then only leaves the working folder out and loads ahead the libraries
+known to be asked for by name (`BY_NAME`), and one with them doesn't go on. That is decided right
+after the first step, before the command line, the log or anything else: the app says it in a plain
+message, a helper fails. This is for this program and its helpers, which are runs of it; another
+program started from here looks for its libraries as it always does. `MCL_FIRST_STEP=off` leaves the
+first step out, for comparison, `update` starts as an administrator's copy without the update does,
+and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
+
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
 again for 10 s: a starting copy takes its command once it listens, and an ending one, which
 answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
@@ -244,8 +270,8 @@ program's own PDB (`analyze.rs`), the log's last lines, and every account's fold
 the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
 dump names only with `--native-debug-info`, and only on a local drive. It also reads a report's
 text with the `.pdb` kept from its program's build (`kept.rs`), for a copy that has no symbols zip. The
-`.pdb` needs line tables, which a plain release build leaves out: such a copy is built with
-`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
+`.pdb` needs line tables, which every release build has (`[profile.release]` in `Cargo.toml`);
+`tools/release/build-zip.ps1` keeps it for each zip, and stops while the shell sets a `CARGO_PROFILE_*`.
 
 The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its log
 has started, with the data folder's `crashes` folder made first with the data folder's own rule;
@@ -264,14 +290,14 @@ Windows ends the session, and a normal close sends the clean mark. The monitor w
 and leaves with the app (`<data>\logs\monitor.log`). The next start offers the newest report not
 offered before (`crashes\offered.txt` lists those shown), in a window drawn over the dimmed main
 one: what happened, the report to read, select and copy, Open folder, and Report on GitHub, which
-opens the bug form filled in. The link and the folder are opened by the desktop's own shell
+opens the bug form, empty, to paste the report into. The link and the folder are opened by the desktop's own shell
 (`IShellDispatch2::ShellExecute` of the desktop's shell view, found through `IShellWindows`: the
 documented way to start something as the signed-in user, unelevated); with no desktop shell nothing
 is started, and the window offers to copy the link instead. Nothing of COM's leaves the calls'
 COM scope: a failed call's error is turned into plain text and code before COM ends on the
-thread, since releasing its error object later could reach a DLL already unloaded. The address is kept under 2000
-characters (the shell's documented limit for URLs is 2083), each field cut short and the report cut
-at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
+thread, since releasing its error object later could reach a DLL already unloaded. Nothing of the report is in
+the address: GitHub gets that as the page opens, before the person submits anything. With a memory dump
+beside the report the window says not to attach files from the folder. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
 error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`:
@@ -703,6 +729,8 @@ the system only, and held open without delete sharing while the engine lives. A 
 is asked of a helper run of the app itself (`mistercleaner --restore-point <description>`,
 no window, no console): `SRSetRestorePointW` needs its caller's COM security opened first
 (`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
+In a program people get the helper answers only once an act that takes a restore point is switched on
+(`RESTORE_POINT` in `crates/app/src/abilities.rs`); until then it ends at once and asks Windows nothing.
 Windows finishes the point's snapshot for the process that asked, after it was ended, and drops it
 if that process is gone; it may have deleted the oldest point to make room by then. So the helper
 stays until the app says that the point is listed. When the app is closed or crashes, waits no
@@ -794,7 +822,7 @@ The app's own files:
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `nowindow.rs` | the window that can't be made: how it ended, the message's words, and the wait while it is open (the box itself is `win32/message.rs`) |
 | `crash.rs` | crash reports, the app's side: starting the monitor, the panic hook, the freeze watchdog, the crash tests, and the monitor's own role |
-| `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
+| `crashui.rs` | the crash report window: the report to offer, the new issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
@@ -814,11 +842,12 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
-| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry today; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it |
+| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry today; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it. Whether this is one says `win32.rs`'s `in_a_virtual_machine`, from the maker and the model in the firmware's own table: the registry's copy of them is empty on Windows 7 there |
 | `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once, also one that Windows couldn't put on the disk; that one is told as open, never as made or as unchanged |
 | `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
+| `win32/first.rs` | part of `win32.rs`'s module, in a file of its own: the first step of every start, where Windows' libraries are taken from, and its tests |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |

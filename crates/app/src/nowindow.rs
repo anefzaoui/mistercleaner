@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use crate::instance::{FORWARD_TRIES, Inbox};
 
 /// The message's title.
-const TITLE: &str = "Mister Cleaner";
+pub const TITLE: &str = "Mister Cleaner";
 
 /// Between two looks at whether the message was closed.
 const TICK: Duration = Duration::from_millis(100);
@@ -30,6 +30,13 @@ const TICK: Duration = Duration::from_millis(100);
 pub enum Cause {
     /// The graphics driver can't draw it: OpenGL too old, no pixel format, no context.
     Graphics,
+    /// Started as administrator on a Windows 7 that lacks an update (win32/first.rs).
+    #[cfg_attr(not(windows), expect(dead_code, reason = "Windows 7 only"))]
+    Update,
+    /// Started as administrator, and Windows' own libraries can't be had the safe way
+    /// (win32/first.rs).
+    #[cfg_attr(not(windows), expect(dead_code, reason = "Windows only"))]
+    Libraries,
     /// Anything else.
     Other,
 }
@@ -112,7 +119,7 @@ fn panic_cause(message: &str) -> Cause {
 }
 
 /// The message: what happened, why, what to do, and where the log is (`log`, its file).
-fn words(cause: Cause, log: Option<&Path>) -> String {
+pub fn words(cause: Cause, log: Option<&Path>) -> String {
     let mut text = match cause {
         Cause::Graphics => {
             "Mister Cleaner can't open its window: this PC's graphics driver can't draw it.\n\n\
@@ -123,6 +130,29 @@ fn words(cause: Cause, log: Option<&Path>) -> String {
              PC's maker, then start Mister Cleaner again.\n\
              \u{2022} In a virtual machine, turn on its 3D graphics. In a remote session, use the \
              PC directly."
+        }
+        Cause::Update => {
+            "Mister Cleaner can't run as administrator on this PC yet: an update of Windows 7 is \
+             missing.\n\n\
+             Microsoft's name for it is KB2533623. A later one, KB3063858, should have it too.\n\n\
+             What to do:\n\
+             \u{2022} Look for updates in Windows Update (in the Control Panel) and install what it \
+             offers, then restart the PC. If this message comes again, look for one of the two on \
+             Microsoft's website, microsoft.com.\n\
+             \u{2022} Until then, Mister Cleaner opens when it is started without administrator \
+             rights, but can't do the jobs that need them. On a PC where every program has these \
+             rights, it needs the update first."
+        }
+        Cause::Libraries => {
+            "Mister Cleaner can't run as administrator now: it can't make sure that the parts \
+             of Windows it needs come from Windows' own folder.\n\n\
+             What to do:\n\
+             \u{2022} Restart the PC, then start Mister Cleaner again.\n\
+             \u{2022} Until then, Mister Cleaner may open when it is started without administrator \
+             rights, but can't do the jobs that need them. On a PC where every program has these \
+             rights, it can't open before this is solved.\n\
+             \u{2022} If this message comes again, report it at \
+             github.com/anefzaoui/mistercleaner/issues."
         }
         Cause::Other => {
             "Mister Cleaner can't open its window: something went wrong as it started.\n\n\
@@ -412,6 +442,15 @@ mod tests {
         let share = words(Cause::Other, Some(Path::new(r"\\?\UNC\srv\d\mcl.log")));
         assert!(share.ends_with("\n\\\\srv\\d\\mcl.log"), "{share}");
         assert!(!words(Cause::Graphics, None).contains("log"));
+        // The update's name, for a search, and who brings it.
+        let update = words(Cause::Update, None);
+        assert!(update.contains("KB2533623") && update.contains("Windows Update"));
+        // The rights are what it can't have, not the window; and it isn't the graphics driver.
+        let libraries = words(Cause::Libraries, None);
+        assert!(
+            libraries.contains("as administrator") && libraries.contains("Windows' own folder")
+        );
+        assert!(!libraries.contains("graphics"), "{libraries}");
     }
 
     /// Second starts while the message is open show no second one: the open one comes forward.

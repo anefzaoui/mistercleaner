@@ -866,14 +866,14 @@ fn ticks_that_are_no_list_cost_only_the_ticks() {
 /// first page a new copy shows is one of them.
 #[test]
 fn a_page_that_isnt_built_yet_says_so() {
-    let built = ["startup", "apps", "settings", "about"];
+    let built = ["startup", "uninstall", "apps", "settings", "about"];
     let dir = tempfile::tempdir().unwrap();
     let mut pages = vec!["health".to_owned(), "registry".to_owned()];
     for s in [Section::Tools, Section::Debloat, Section::Options] {
         let unbuilt = s.pages().iter().filter(|p| !built.contains(&p.id));
         pages.extend(unbuilt.map(|p| format!("{}/{}", s.id(), p.id)));
     }
-    assert_eq!(pages.len(), 2 + 7 + 12 + 9);
+    assert_eq!(pages.len(), 2 + 6 + 12 + 9);
     for page in pages {
         let drawn = Window::open(dir.path(), (Some(&page), None)).drawn();
         assert!(drawn.contains(NOT_BUILT), "{page}: {drawn}");

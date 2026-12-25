@@ -301,7 +301,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         None => {}
     }
     st.clean.find_first(&mut st.custom, &wake);
-    st.clean.ask(ui, || st.custom.selected());
+    st.clean.ask(ui);
 }
 
 /// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
@@ -636,8 +636,7 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
             _ => None,
         };
     }
-    // While it cleans, or while the question's files are read, what is ticked stays as it was asked
-    // about.
+    // While it cleans, or while a question is open, what is ticked stays as it was asked about.
     if let Some((items, on)) = set.filter(|_| !st.clean.holds_ticks()) {
         st.custom.set(tab, &items, on);
     }
@@ -1494,7 +1493,7 @@ mod tests {
         use crate::appicons::{self as a, Source};
         a::resolve(k, &a::Live).iter().find_map(|s| match s {
             Source::Bundled(kind) => Some(a::bundled(*kind, 16)),
-            _ => a::load(s, 16),
+            _ => a::load(s, 16, false),
         })
     }
 

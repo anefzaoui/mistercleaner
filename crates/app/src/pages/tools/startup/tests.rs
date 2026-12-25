@@ -388,3 +388,60 @@ fn what_can_be_undone_is_looked_up_again() {
     });
     assert_eq!(st.switching.no_undo(), Some("There is no switch to undo."));
 }
+
+/// A screen reader changes nothing under the question: not the tab, not what is selected.
+#[test]
+fn a_reader_changes_nothing_under_the_question() {
+    use egui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+    let (ctx, mut st) = shown("ask");
+    ctx.enable_accesskit();
+    let run = |st: &mut State, events: Vec<egui::Event>| {
+        still(&ctx, st);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(SIZE.0, SIZE.1))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| startup(ui, area(SIZE.0, SIZE.1), st));
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.expect("a tree").nodes
+    };
+    let click = |target_node: NodeId| {
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })]
+    };
+    run(&mut st, vec![]);
+    let nodes = run(&mut st, vec![]);
+    assert!(nodes.iter().any(|(_, n)| n.role() == Role::Dialog));
+    let id = st.items[3].id;
+    let row = crate::list::access::row_id(Id::unique("tools-startup"), id).accesskit_id();
+    let row = nodes.iter().find(|(n, _)| *n == row);
+    let tab = nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Tab && n.label() == Some(TABS[1].0));
+    let switch = nodes.iter().find(|(_, n)| n.label() == Some("Disable"));
+    let before = format!("{:?}", st.table.list.sel);
+    for (id, n) in [row, tab, switch].map(|n| n.expect("its node")) {
+        assert!(n.is_disabled(), "{:?}", n.label());
+        run(&mut st, click(*id));
+        run(&mut st, vec![]);
+        assert_eq!(
+            format!("{:?}", st.table.list.sel),
+            before,
+            "{:?}",
+            n.label()
+        );
+        assert_eq!(st.tab, 0, "{:?}", n.label());
+        assert!(st.switching.shows_a_question());
+    }
+    // Answered, the page is there again.
+    st.switching.answer(false);
+    run(&mut st, vec![]);
+    run(&mut st, vec![]);
+    run(&mut st, click(tab.expect("its node").0));
+    assert_eq!(st.tab, 1);
+}

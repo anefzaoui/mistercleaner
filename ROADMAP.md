@@ -74,13 +74,14 @@ changelog says.
     - ✅ Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
     - ✅ The rule on unsafe code names its one exception: test programs that crash or attach on purpose (`crashy`), per function, each with its reason
-    - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub through a pre-filled issue; nothing is sent by itself)
+    - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub: an empty form opens, and the person pastes the report; nothing is sent by itself)
     - ✅ A test's dump of the app is written of a process of its own, never of the test program: dumping it stopped the tests beside it, and a log test ran out of time ([#94](https://github.com/anefzaoui/mistercleaner/issues/94))
     - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The report window's Open folder and Report on GitHub: a failure of the desktop's shell is turned into plain text inside its COM scope, so it can no longer crash the app ([#108](https://github.com/anefzaoui/mistercleaner/issues/108))
       - ✅ Its test fails when the fix is taken out: the error's type is pinned, and one with a COM error object is tried ([#115](https://github.com/anefzaoui/mistercleaner/issues/115))
     - ✅ The app's helpers are started more safely ([#124](https://github.com/anefzaoui/mistercleaner/issues/124))
     - ✅ A tester's report is read with the `.pdb` kept from its program's build: function, file and line, for both kinds of program; another build's `.pdb` is refused ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+    - ✅ The report's window says that the log's last lines are in it, and warns of an older report's memory dump too; a failed step of Custom Clean logs no file's name that a panic's message quotes ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
     - ✅ The crash monitor keeps to its own folders and its own app: the crashes and log folders are held as the data folder is, with one rule for links; every dump is of the app itself, tried again only while the app is there; one time limit for a whole hello; the app is built without the native symbol reader ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
     - ✅ What the crash monitor keeps to is tested on the built program itself; the app is told from any other process by its open pipe, not by the clock; a report without a snapshot says why, and no empty file is left ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
@@ -93,6 +94,7 @@ changelog says.
     - ✅ Signing out waits a second at most for a crash monitor that doesn't answer, and a monitor that hears of the sign-out late makes no report of it ([#259](https://github.com/anefzaoui/mistercleaner/issues/259))
     - ✅ A crash report without a snapshot says in plain words why its folder was refused, a sentence for each reason; Windows' own message and number are on a details line ([#216](https://github.com/anefzaoui/mistercleaner/issues/216))
     - ✅ The window says when a run makes no crash reports and why, and what to do where moving its folder helps; the note of a start as administrator no longer promises them then ([#222](https://github.com/anefzaoui/mistercleaner/issues/222))
+    - ✅ Report on GitHub opens an empty form to paste the report into: nothing of the report is in the page's address any more. The window says what the report names and that the memory dump beside it isn't to be given away, and a panic's message no longer quotes the text it is about ([#15](https://github.com/anefzaoui/mistercleaner/issues/15), [#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The late answer of a freeze's snapshot that was given up is no longer taken for a later crash's, which then had none; whether two waiting threads each get their answer is tested whatever the timing ([#269](https://github.com/anefzaoui/mistercleaner/issues/269))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
@@ -125,6 +127,7 @@ changelog says.
   - 🔄 Restore points can be cancelled, and none waits without end: a page gets the stage to show and a Cancel, a cancelled point is finished, then its removal tried (never an older one's), every WMI question has a limit, and an error keeps the point's number; proved in the Windows 11, Windows 10 and Windows 7 test machines, Run Cleaner's page next ([#152](https://github.com/anefzaoui/mistercleaner/issues/152), [#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ A cancelled point on a very slow disk is given more time to be finished before its helper gives up, as is the next one waiting for it: making one took nine minutes in a test machine ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
     - ✅ Closing Mister Cleaner, or a crash, while Windows makes a restore point no longer cuts it, which could have cost the last older one: the helper stays until the point is whole ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
+    - ✅ The program's own restore point helper answers nobody until something in the app takes a restore point: typed by hand, it made one ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
     - ✅ A cancelled restore point no longer costs an older one after one sleep of the PC or one hang of the disk: that time doesn't count as time the older ones have lasted, nor does a sleep use up the time Windows has to finish the point ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
@@ -145,16 +148,21 @@ changelog says.
     - ✅ In Custom Clean, an item's own icon sits between its check box and its name; group headings keep theirs in the left column (a deliberate difference from the reference, in docs/spec)
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
     - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
-    - ✅ Startup's list: each program's own icon
-    - 📋 Uninstall, System Info's lists and the rest
+    - ✅ Startup's and Uninstall's lists: each program's own icon
+    - ✅ A Store app's icon can be seen in both looks: the picture made for light places in the light one, else a white glyph (or a black one in the dark look) on the app's own colour, or Mister Cleaner's blue when it names none
+    - 📋 System Info's lists and the rest
 
 ## Later
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ A build other people get holds no folder or name of the computer that made it (`-ToShare`), and a check that finds one ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - 🔄 A zip for testers, built and checked by one script: the program, its licences and a read-me in plain words; the first one waits for its trial in the virtual machines ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ One constant for each act that changes a PC, all off today: none can be set while its button starts nothing, and a button that is off takes no click ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
+  - ✅ The licence texts of every library built into the program, gathered from their own sources for the copies people get; one without a text fails by name ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+    - ✅ A library's list no longer brings what only other parts of its repository use; a licence file without a text, and somebody else's library kept in the same repository, stop it by name. Once the app cleans, the read-me has to say that databases stay ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The Windows 7 import list has the functions the next pages need, and CI knows the folders of the release and installer scripts and runs their tests ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ The Windows 7 import list has the six functions that tell which programs are running, for Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
@@ -163,6 +171,8 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the tests of a data folder set aside while another program has it open: the time runs from the rename, or the test says when it is over ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the timed tests of the log, the settings, the restore point helper and the channel between two copies of the app: they check what the code did, and only a hang reaches their limits ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
+  - ✅ The program takes Windows' own libraries from Windows, most of them at their first use, draws with Windows' own OpenGL only, and says which update a Windows 7 lacks ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - 🔄 On Windows 7 Mister Cleaner stays open while a screen reader or another program listens through UI Automation: an event Windows 7 refuses is left out and named in the log; to be run in the 64-bit Windows 7 test machine ([#345](https://github.com/anefzaoui/mistercleaner/issues/345))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
     - 📋 Software drawing
@@ -188,6 +198,9 @@ Phase E, the classic cleaner's features done properly:
     - ✅ A damaged journal loses nothing without a word: what a power cut leaves at its end is told from damage and saved, each line has a number and a checksum, and it opens on demand from its good lines, with everything still held shown; files held on Windows 7 are known again after an upgrade
     - ✅ A file goes as the preview saw it, or stays: opened alone, compared whole and moved by that one handle; one that a program has open (also when it is only an extra stream of it), that changed in any way, is read-only or is kept in the cloud is left, with why; a folder that holds Documents, Startup or another of the person's own is refused, wherever it really is
     - ✅ A shared box that asks before something is done, worked with the keys and named for screen readers; the earlier cleans open it first ([#19](https://github.com/anefzaoui/mistercleaner/issues/19), [#22](https://github.com/anefzaoui/mistercleaner/issues/22))
+    - ✅ While that box is open, the page behind it, its lists and the menu on the left are off to screen readers too, and a press by name that comes anyway, also just as the box closes, does nothing; what is ticked is held, and "Look again" looks at what the question is about ([#221](https://github.com/anefzaoui/mistercleaner/issues/221))
+    - ✅ Ctrl+A leaves the lists behind that box alone too ([#221](https://github.com/anefzaoui/mistercleaner/issues/221))
+    - 📋 Custom Clean's two tabs, Windows and Applications, have a name for screen readers ([#221](https://github.com/anefzaoui/mistercleaner/issues/221))
     - ✅ Run Cleaner's button and page, over made-up files and only in development builds: a look first, a question with the number of files, what is lost and what stays (also for a program that runs without a window), how far it is, a stop (of an undo and of a deletion too), and the result item by item ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ The page of the earlier cleans, over made-up ones and only in development builds: what each took and whether it can be undone, Undo, their files, and "Delete for good now", which asks every time with the number of files and stays off until a deletion has been through its own power cuts; registry entries are counted beside the files ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ Damage of the journal is told at every start until the person has seen it; a held file that a virus scanner took away blocks no earlier one; and a scanner in the engine's folder makes it "in use", to be tried again, not "unsafe"; the journal is read line by line, so a start needs less memory; and a name that Windows reads as another (`a.tmp.` beside `a.tmp`) never sends its twin away
@@ -222,13 +235,22 @@ Phase E, the classic cleaner's features done properly:
   - 📋 The scan and its list, each entry with why it is there, and Save to text file
   - 📋 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
-- 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
+    - 📋 Small points left: two entries whose uninstallers are both too long to read count as the same one; an entry in both views whose name differs only in letter case is matched by our own rule, not Windows'; the buttons that stay off have no click test of their own on this page; the spec doesn't say yet where an uninstaller named without a folder is looked for
+  - 🔄 Uninstall starts the selected program's own uninstaller, with a question before every start
+    - ✅ Agreed: a program's own uninstaller may be started, which can't be undone by us, with a question before every start ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+    - ✅ The rules for what is started, and when nothing is
+    - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; closed in every build until it is proven in test machines
+    - ✅ Of the programs in the Windows folder only known uninstallers are started, a program goes by the path it really has and not by a short name or another drive's letter, what `rundll32` and old uninstallers are told is judged, and an uninstaller that never closes can be left with "Don't wait for it"
+  - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
     - ✅ The entries read exactly as Windows has them, by its own rule for letter case, for the switch to come; the right folder on Windows 7 ([#223](https://github.com/anefzaoui/mistercleaner/issues/223))
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 🔄 Switching an entry on or off, through the change engine with an exact undo
     - 🔄 The account's own entries, on Windows 8 and later: built, and off in every release until it has passed in the test machines
+      - ✅ A test machine is known by its firmware, so one with Windows 7 is known too; anything else, or no answer, keeps it closed
       - ✅ A switch that Windows couldn't put on the disk, right after it or at the next start, is told as open, with its undo, and one that hit another entry is taken back all the same
     - 📋 The whole computer's entries, with an administrator's rights
     - 📋 Scheduled tasks, once they are listed

@@ -27,6 +27,7 @@ and the raw measurements are private and stay outside this repository.
 - [Run Cleaner and Past cleans](run-cleaner.md): the question, the result and the earlier cleans,
   our own design.
 - [Startup](startup.md): its frame, tabs, table and buttons, and what is listed.
+- [Uninstall](uninstall.md): its buttons and search box, and what is listed.
 - [System Info's tables](system-info-tables.md): how they sort, our own design.
 - [A larger window](resizing.md): what stays where it was measured, what keeps its distance
   from the bottom and the right, and what stretches.
