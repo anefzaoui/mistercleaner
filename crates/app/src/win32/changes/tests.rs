@@ -2175,6 +2175,9 @@ impl System for Probe {
     fn app_at_work(&self, package: &PackageId) -> SysResult<bool> {
         self.sys.app_at_work(package)
     }
+    fn app_kept(&self, family: &str) -> SysResult<bool> {
+        self.sys.app_kept(family)
+    }
     fn register_app(&mut self, family: &str) -> SysResult<()> {
         self.sys.register_app(family)
     }

@@ -626,6 +626,10 @@ pub trait System {
     /// removing it.
     fn app_at_work(&self, package: &PackageId) -> SysResult<bool>;
 
+    /// Whether Windows says that it keeps the files of a Store app, by its family name: the same
+    /// question [`crate::Back::Here`] rests on. Where it doesn't say, the answer is no.
+    fn app_kept(&self, family: &str) -> SysResult<bool>;
+
     /// Gives this account a Store app back from the files Windows keeps
     /// (`RegisterPackageByFamilyNameAsync`), waiting for it to finish; [`ErrorKind::NotFound`]
     /// when it keeps none.

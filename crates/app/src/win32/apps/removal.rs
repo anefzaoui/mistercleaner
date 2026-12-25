@@ -110,6 +110,16 @@ fn kept_here(m: &PackageManager) -> HashSet<String> {
     out
 }
 
+/// Whether Windows says that it keeps the files of this family: no where it doesn't say.
+pub fn kept(family: &str) -> SysResult<bool> {
+    let mut kept = false;
+    ask(|m| {
+        kept = kept_here(m).iter().any(|f| f.eq_ignore_ascii_case(family));
+        Ok(())
+    })?;
+    Ok(kept)
+}
+
 /// The app with this full name, if this account has it.
 pub fn installed(full_name: &str) -> SysResult<Option<PackageInfo>> {
     let mut one = installed_all(&[full_name]);

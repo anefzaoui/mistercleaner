@@ -2023,6 +2023,10 @@ impl System for FakeSystem {
         says.ok_or_else(|| SysError::new(ErrorKind::Unsupported, "Windows doesn't say"))
     }
 
+    fn app_kept(&self, family: &str) -> SysResult<bool> {
+        Ok(self.state.borrow().kept_apps.contains_key(&fold(family)))
+    }
+
     fn register_app(&mut self, family: &str) -> SysResult<()> {
         self.check(Op::RegisterApp).map_err(|f| f.error)?;
         {

@@ -3954,6 +3954,10 @@ impl System for Win32System {
         removal::at_work(&package.id)
     }
 
+    fn app_kept(&self, family: &str) -> SysResult<bool> {
+        removal::kept(family)
+    }
+
     fn register_app(&mut self, family: &str) -> SysResult<()> {
         removal::register(family)
     }
