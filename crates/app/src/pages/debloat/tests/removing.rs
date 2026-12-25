@@ -617,7 +617,7 @@ fn what_the_journal_has_as_there_is_said_to_be_gone_when_it_is() {
         ] {
             let (e, shown) = row(state, gone(back), false);
             assert_eq!((&e.what, e.can_return()), (&what, can), "{back:?}");
-            assert!(shown.contains("gone"), "{shown}");
+            assert!(shown.to_lowercase().contains("gone"), "{shown}");
             let said = e.sentence();
             assert!(said.contains("is gone") && said.contains("whoever removed it"));
             // Whether or not there is a way back, what can be done is said.
@@ -719,7 +719,7 @@ fn the_results_are_read_anew_when_they_are_opened() {
     p.until("listed", |p| {
         p.shows("Calculator") && READS.load(SeqCst) == 3
     });
-    old.state = PastState::Gone;
+    (old.state, old.today) = (PastState::Gone, Today::Gone(Some(Back::Store)));
     log.lock().unwrap().past = vec![old];
     p.until("ready", |p| p.node("Removed apps").on);
     p.press("Removed apps");
