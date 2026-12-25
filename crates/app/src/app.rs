@@ -597,6 +597,30 @@ mod tests {
         assert!(order.is_sorted(), "{order:?} in {read:?}");
     }
 
+    /// All of AccessKit comes from one commit of the fork, one version of each crate: the published Windows part
+    /// ends the program when UI Automation refuses an event, as an older Windows' does (#345). An update that moves
+    /// past the patch would bring that back without a word. Cargo.toml says when the patch can go.
+    #[test]
+    fn accesskit_comes_from_the_fork() {
+        let lock = include_str!("../../../Cargo.lock");
+        let of = |package: &str, key: &str| {
+            let line = package.lines().find_map(|l| l.strip_prefix(key));
+            line.unwrap_or_default().trim_matches('"').to_owned()
+        };
+        let all = lock.split("[[package]]");
+        let all = all.map(|p| (of(p, "name = "), of(p, "source = ")));
+        let (mut names, sources): (Vec<_>, Vec<_>) = all
+            .filter(|(name, _)| name.starts_with("accesskit"))
+            .unzip();
+        assert!(names.iter().any(|n| n == "accesskit_windows"), "{names:?}");
+        let fork = "git+https://github.com/anefzaoui/accesskit.git?rev=";
+        assert!(sources[0].starts_with(fork), "{sources:?}");
+        assert!(sources.iter().all(|s| *s == sources[0]), "{sources:?}");
+        let many = names.len();
+        names.dedup();
+        assert_eq!(names.len(), many, "two versions of one: {names:?}");
+    }
+
     /// Under an open question the menu on the left, the page and the bottom bar are off to a screen reader,
     /// and its presses there do nothing; after it they work.
     #[test]
