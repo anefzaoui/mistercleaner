@@ -81,7 +81,7 @@ After a crash, the next start offers a crash report. Mister Cleaner sends nothin
 has its own error reports, which follow your PC's settings.) To help us:
 1. Read the report. The name of your account's folder is hidden. It does name your Windows, your
    processor, the folder the program is in and the programs that load parts of themselves into it,
-   and it ends with the last lines of the log: what Mister Cleaner was doing.
+   and it has the last lines of the log in it, under "What Mister Cleaner was doing".
 2. Click Copy report, then "Report on GitHub", which opens an empty form in your browser.
 3. Paste the report there and take out what you don't want to show. It is public once you submit it.
 Don't attach files from the report's folder: a .dmp file there can hold private data.
