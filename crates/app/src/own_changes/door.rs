@@ -477,8 +477,21 @@ pub fn try_there(
     dir: &std::path::Path,
     system: mcl_changes::fake::FakeSystem,
 ) -> Result<(Own<mcl_changes::fake::FakeSystem>, Recovery), Failure> {
-    let one = Box::leak(Box::new(One::new()));
-    let place = Place::take(act, None, one, || {})?;
+    opened(act, dir, system, Box::leak(Box::new(One::new())), None)
+}
+
+#[cfg(test)]
+fn opened(
+    act: Act,
+    dir: &std::path::Path,
+    system: mcl_changes::fake::FakeSystem,
+    one: &'static One,
+    kept: Option<Place>,
+) -> Result<(Own<mcl_changes::fake::FakeSystem>, Recovery), Failure> {
+    let place = match kept {
+        Some(place) => place,
+        None => Place::take(act, None, one, || {})?,
+    };
     Ok(Own::open(place, system, made_up_config(dir))?)
 }
 
@@ -491,11 +504,7 @@ pub fn try_here(
     system: mcl_changes::fake::FakeSystem,
     kept: Option<Place>,
 ) -> Result<Own<mcl_changes::fake::FakeSystem>, Failure> {
-    let place = match kept {
-        Some(place) => place,
-        None => Place::take(act, None, super::place_of(dir), || {})?,
-    };
-    Ok(Own::open(place, system, made_up_config(dir))?.0)
+    Ok(opened(act, dir, system, super::place_of(dir), kept)?.0)
 }
 
 /// For tests: [`free`], of the place all over `dir` share.
