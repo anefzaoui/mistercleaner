@@ -239,14 +239,16 @@ pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
 
 /// The states of Uninstall's button, which only a made-up copy of the page shows outside a test
 /// machine: it can be pressed, the question (with a long command, as administrator, for an entry that
-/// lies, for a product of Windows' installer), and what is said after it.
-pub const STARTS: [&str; 17] = [
+/// lies, for a product of Windows' installer, while one that isn't waited for may be open), and what is
+/// said after it.
+pub const STARTS: [&str; 18] = [
     "ready",
     "ask",
     "ask-long",
     "ask-raised",
     "ask-hostile",
     "ask-product",
+    "ask-left",
     "cant",
     "silent",
     "open",

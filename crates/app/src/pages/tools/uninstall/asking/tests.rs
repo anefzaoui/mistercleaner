@@ -431,7 +431,11 @@ fn an_uninstaller_that_never_closes_can_be_left() {
         assert!(!says.contains("closed"), "{says}");
         assert_eq!(place_of(&mut page, super::super::DONT_WAIT), None);
         // Another one can be asked for and started; what the first one tells later still counts.
-        page.asked(2);
+        let asked = page.asked(2);
+        assert!(
+            asked.contains("The uninstaller of Example Chat may still be open."),
+            "{asked}"
+        );
         page.yes();
         page.st.due = Default::default();
         page.told_of(
@@ -445,6 +449,18 @@ fn an_uninstaller_that_never_closes_can_be_left() {
         assert!(
             page.says()
                 .contains("Example Chat is no longer in the list.")
+        );
+        page.told_of(
+            1,
+            News::Closed {
+                listed: Some(false),
+                code: Some(0),
+            },
+        );
+        let asked = page.asked(2);
+        assert!(
+            !asked.contains("may still be open"),
+            "it has closed: {asked}"
         );
     }
 }
@@ -732,6 +748,7 @@ fn each_picture_shows_its_state() {
         ("ask-raised", "runs as administrator"),
         ("ask-hostile", "remove-everything.exe"),
         ("ask-product", "Windows Installer:"),
+        ("ask-left", "Two at once"),
         ("cant", "more than one program"),
         ("silent", "removes it without"),
         ("cant-raised", "started as"),
