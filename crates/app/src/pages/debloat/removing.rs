@@ -3,7 +3,7 @@
 //! results.
 
 use std::collections::BTreeSet;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{Id, Rect, Ui, pos2, vec2};
 use mcl_debloat::apps::{App, LeftStore, Size, left_store};
@@ -11,21 +11,31 @@ use mcl_debloat::apps::{App, LeftStore, Size, left_store};
 use super::question::{self, Answer, Question};
 use super::removed::{COLS, Just, List, What};
 use super::work::{
-    self, Asked, At, Closed, Failure, Fate, Make, News, Order, Past, Worker, family,
+    self, Asked, At, Closed, Failure, Fate, Make, News, NotBack, Order, Past, Worker, family,
 };
 use super::{Row, View, apps_text, demo, line, words};
 use crate::appicons::{Kind, Known};
 use crate::list::Command;
+use crate::own_changes::door;
 use crate::pages::dialog::press;
 use crate::pages::heading;
 use crate::pages::table::{self, Table, wrap};
 use crate::theme;
 use crate::widgets as w;
 
+/// How long until the place for changes is looked at again while another page has it.
+const AGAIN: Duration = Duration::from_millis(500);
+
+/// How long a removal waits for that place after the yes, and putting back after its click: neither
+/// is to begin long after the person said so.
+const PATIENCE: Duration = Duration::from_secs(10);
+
 /// How removing works here: closed and why, who does it, and who opens the Store.
 pub struct Way {
     pub closed: Option<Closed>,
     pub make: Make,
+    /// Whether no page of this Mister Cleaner is at work on the account's own.
+    pub free: Box<dyn Fn() -> bool>,
     pub open: fn(&str),
 }
 
@@ -41,12 +51,14 @@ impl Way {
             return Way {
                 closed: Some(Closed::NotYet),
                 make: std::sync::Arc::new(|| Err(Failure::Closed(Closed::NotYet))),
+                free: Box::new(|| true),
                 open: |_| {},
             };
         }
         Way {
             closed: work::closed(),
             make: work::this_pc(),
+            free: Box::new(door::free),
             open: open_store,
         }
     }
@@ -84,13 +96,29 @@ enum Doing {
     PuttingBack(String, Option<LeftStore>),
 }
 
+/// The order that was given last: kept, as another page may have to be waited for.
+struct Given {
+    order: Order,
+    since: Instant,
+    /// It waits: another page was at work, and the place is looked at again then.
+    again: Option<Instant>,
+}
+
 pub struct Removing {
     closed: Option<Closed>,
+    free: Box<dyn Fn() -> bool>,
+    given: Option<Given>,
+    /// [`PATIENCE`]; a test has its own.
+    pub(super) patience: Duration,
     open: fn(&str),
     worker: Worker,
     doing: Doing,
     /// The journal was looked at, on this visit to the results.
     looked: bool,
+    /// Another page was at work when it was to be looked at: again then.
+    look_at: Option<Instant>,
+    /// It was read, and whether it has something to tell by itself wasn't looked at yet.
+    untold: bool,
     /// The list of apps is to be read again.
     again: bool,
     /// The full names of the ticked apps.
@@ -116,10 +144,15 @@ impl Removing {
     pub fn new(way: Way) -> Removing {
         Removing {
             closed: way.closed,
+            free: way.free,
+            given: None,
+            patience: PATIENCE,
             open: way.open,
             worker: Worker::new(way.make),
             doing: Doing::Nothing,
             looked: false,
+            look_at: None,
+            untold: false,
             again: false,
             ticked: BTreeSet::new(),
             question: None,
@@ -216,6 +249,12 @@ impl Removing {
         self.doing == Doing::Nothing
     }
 
+    /// For tests: nothing is under way or waited for, and the journal was read.
+    #[cfg(test)]
+    pub fn at_rest(&self) -> bool {
+        self.still() && self.looked && self.look_at.is_none()
+    }
+
     /// What the list told of its boxes and keys: `rows` are the rows shown.
     pub fn list_said(&mut self, view: &View, out: &crate::list::Output) {
         if !self.still() && self.doing != Doing::Looking {
@@ -300,24 +339,108 @@ impl Removing {
         other: bool,
         icons: &dyn Fn(&App) -> Known,
     ) -> bool {
-        if self.boxes(other) && !self.looked && self.worker.start(ctx, Order::Look) {
+        self.go_on(ctx);
+        if self.boxes(other)
+            && !self.looked
+            && self.still()
+            && self.may_look(ctx)
+            && self.worker.start(ctx, Order::Look)
+        {
             (self.looked, self.doing) = (true, Doing::Looking);
         }
         let again = std::mem::take(&mut self.again);
-        let Some(news) = self.worker.news() else {
-            return again;
-        };
-        let did = std::mem::take(&mut self.doing);
-        match news {
-            News::Looked(past) => {
-                let read = past.is_ok();
-                self.take(past);
-                // Nobody need open the results to hear of a removal that was cut.
-                if read && !self.told && !self.results && self.note.is_none() {
-                    self.note = words::unfinished(&self.past, now());
-                    self.told = true;
-                }
+        let again = self.news(ctx, icons) || again;
+        // Nobody need open the results to hear of a removal that was cut.
+        if self.untold && !self.told && !self.results && self.note.is_none() {
+            self.note = words::unfinished(&self.past, now());
+            self.told = true;
+        }
+        again
+    }
+
+    /// Whether the journal can be looked at now; asked again later while another page is at work.
+    fn may_look(&mut self, ctx: &egui::Context) -> bool {
+        let Some(at) = self.look_at else { return true };
+        if !self.time_and_place(ctx, at) {
+            return false;
+        }
+        self.look_at = None;
+        true
+    }
+
+    /// Whether it is time to try what waits until `at`, and the place is free. Else the window comes
+    /// back to it by itself.
+    fn time_and_place(&mut self, ctx: &egui::Context, at: Instant) -> bool {
+        let left = at.saturating_duration_since(Instant::now());
+        let go = left.is_zero() && (self.free)();
+        if !go {
+            ctx.request_repaint_after(if left.is_zero() { AGAIN } else { left });
+        }
+        go
+    }
+
+    /// The order that waits for another page: tried again once that is done, or given up.
+    fn go_on(&mut self, ctx: &egui::Context) {
+        let Some(given) = &self.given else { return };
+        let Some(at) = given.again else { return };
+        let late = given.since.elapsed() >= self.patience;
+        let gives_up = match (&given.order, &self.doing) {
+            (Order::Remove(_), _) if late => Some(words::removal_failed(&Failure::Busy)),
+            (Order::PutBack(_), Doing::PuttingBack(name, left)) if late => {
+                let why = NotBack::Order(Failure::Busy);
+                Some(words::not_back(name, *left, &why))
             }
+            _ => None,
+        };
+        if gives_up.is_some() {
+            (self.note, self.given, self.doing) = (gives_up, None, Doing::Nothing);
+            return;
+        }
+        if self.time_and_place(ctx, at)
+            && let Some(given) = &mut self.given
+        {
+            given.again = None;
+            self.worker.start(ctx, given.order.clone());
+        }
+    }
+
+    /// Gives an order, and keeps it until it was carried out. False while one is under way.
+    fn give(&mut self, ctx: &egui::Context, order: Order, doing: Doing) -> bool {
+        if self.closed.is_some() || !self.worker.start(ctx, order.clone()) {
+            return false;
+        }
+        self.given = Some(Given {
+            order,
+            since: Instant::now(),
+            again: None,
+        });
+        (self.note, self.doing) = (None, doing);
+        true
+    }
+
+    /// Takes in what came of the order under way. Whether the list of apps is to be read again.
+    fn news(&mut self, ctx: &egui::Context, icons: &dyn Fn(&App) -> Known) -> bool {
+        let Some(news) = self.worker.news() else {
+            return false;
+        };
+        let busy = matches!(
+            news,
+            News::Asked(Err(Failure::Busy))
+                | News::Removed(_, Err(Failure::Busy), _)
+                | News::PutBack(Err(NotBack::Order(Failure::Busy)), _)
+        );
+        // Nothing was done: it is kept, and what it is about stays as it is.
+        if busy && let Some(given) = &mut self.given {
+            given.again = Some(Instant::now() + AGAIN);
+            ctx.request_repaint_after(AGAIN);
+            return false;
+        }
+        let did = std::mem::take(&mut self.doing);
+        if !matches!(news, News::Looked(_)) {
+            self.given = None;
+        }
+        match news {
+            News::Looked(past) => self.take(ctx, past),
             News::Asked(Ok(asked)) => {
                 let with = |a: Asked| {
                     let icon = icons(&a.app);
@@ -336,24 +459,29 @@ impl Removing {
                     }
                     Err(why) => self.note = Some(words::removal_failed(&why)),
                 }
-                self.take(past);
+                self.take(ctx, past);
                 return true;
             }
             News::PutBack(done, past) => {
                 if let (Err(why), Doing::PuttingBack(name, left)) = (done, did) {
                     self.note = Some(words::not_back(&name, left, &why));
                 }
-                self.take(past);
+                self.take(ctx, past);
                 return true;
             }
         }
-        again
+        false
     }
 
-    /// The journal as it is now; what it said before stays when it can't be read.
-    fn take(&mut self, past: Result<Vec<Past>, Failure>) {
+    /// The journal as it is now; what it said before stays when it can't be read. While another page
+    /// is at work it is looked at again later, without a word: nobody asked for it.
+    fn take(&mut self, ctx: &egui::Context, past: Result<Vec<Past>, Failure>) {
         match past {
-            Ok(past) => self.past = past,
+            Ok(past) => (self.past, self.untold) = (past, true),
+            Err(Failure::Busy) => {
+                (self.looked, self.look_at) = (false, Some(Instant::now() + AGAIN));
+                ctx.request_repaint_after(AGAIN);
+            }
             Err(why) if self.note.is_none() => {
                 let why = words::failure(&why);
                 self.note = Some(format!("Earlier removals can't be shown. {why}"));
@@ -392,8 +520,8 @@ impl Removing {
             .filter(|a| self.ticked.contains(&a.package.full_name) && a.removable().is_ok());
         let ticked: Vec<App> = ticked.cloned().collect();
         let n = ticked.len();
-        if n > 0 && self.closed.is_none() && self.worker.start(ctx, Order::Ask(ticked)) {
-            (self.note, self.doing) = (None, Doing::Asking(n));
+        if n > 0 {
+            self.give(ctx, Order::Ask(ticked), Doing::Asking(n));
         }
     }
 
@@ -412,22 +540,23 @@ impl Removing {
     /// Removes the apps the person said yes to.
     fn remove(&mut self, ctx: &egui::Context, agreed: Vec<Asked>) {
         let n = agreed.len();
-        if n > 0 && self.closed.is_none() && self.worker.start(ctx, Order::Remove(agreed)) {
-            (self.note, self.doing) = (None, Doing::Removing(n));
+        if n > 0 {
+            self.give(ctx, Order::Remove(agreed), Doing::Removing(n));
         }
     }
 
     /// Tries to put the app `name` of `family` back.
     fn put_back(&mut self, ctx: &egui::Context, at: At, name: String, family: &str) {
-        if self.closed.is_none() && self.worker.start(ctx, Order::PutBack(at)) {
-            let (package, by) = family.rsplit_once('_').unwrap_or_default();
-            let left = left_store(package, by);
-            (self.note, self.doing) = (None, Doing::PuttingBack(name, left));
-        }
+        let (package, by) = family.rsplit_once('_').unwrap_or_default();
+        let left = left_store(package, by);
+        self.give(ctx, Order::PutBack(at), Doing::PuttingBack(name, left));
     }
 
     /// What is under way, in words.
     fn at_work(&self) -> Option<String> {
+        if self.given.as_ref().is_some_and(|g| g.again.is_some()) {
+            return Some(words::WAITS.to_owned());
+        }
         Some(match &self.doing {
             Doing::Nothing | Doing::Looking => return None,
             Doing::Asking(n) => format!("Looking at {} again...", apps_text(*n)),
@@ -563,6 +692,7 @@ impl Removing {
             .at_work()
             .or_else(|| self.note.clone())
             .or_else(|| one.map(|e| e.sentence()))
+            .or_else(|| self.look_at.map(|_| words::LOOK_WAITS.to_owned()))
             .unwrap_or_else(|| "Select one app to see whether it can come back.".to_owned());
         lines(ui, r, right, &said);
     }

@@ -64,6 +64,8 @@ pub struct Entry {
     pub older: bool,
     /// Windows couldn't say whether it is there now: nothing is said of that, nor done.
     pub unread: bool,
+    /// Putting it back was tried, and the last try failed.
+    pub refused: bool,
 }
 
 /// What a row says of an app in the journal, with its way back: what the journal has, compared with
@@ -113,6 +115,7 @@ impl Entry {
             let (package, by) = self.family.rsplit_once('_').unwrap_or_default();
             let left = left_store(package, by);
             let back = match self.back {
+                Some(Back::Here | Back::Store) if self.refused => words::REFUSED.to_owned(),
                 Some(back) => words::came_back(back, left),
                 None => words::NOT_SAID_KEPT.to_owned(),
             };
@@ -245,6 +248,9 @@ impl List {
                 family: j.family.clone(),
                 older: false,
                 unread,
+                refused: at
+                    .and_then(|a| past.iter().find(|p| p.at == a))
+                    .is_some_and(|p| p.refused),
             });
         }
         let now = entries.len();
@@ -267,6 +273,7 @@ impl List {
                 family,
                 older: false,
                 unread,
+                refused: p.refused,
             });
         }
         // The newest of a family by its place in the journal.
