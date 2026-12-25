@@ -11,8 +11,9 @@ use crate::nav;
 
 /// How long a launch that lost the race to be the running copy keeps handing its command over
 /// (the winner opens its channel within it), or waits for a copy that is ending to let go of the
-/// lock.
-const HANDOVER_WAIT: Duration = Duration::from_secs(10);
+/// lock. Longer than the slowest end (a disk that holds its writes): a launch that gave up before
+/// it would leave the person with no window at all.
+const HANDOVER_WAIT: Duration = Duration::from_secs(25);
 
 /// Between two attempts.
 const RETRY: Duration = Duration::from_millis(100);
@@ -522,6 +523,19 @@ mod tests {
             Settled::Runs("lock")
         ));
         assert_eq!(tries.get(), 5);
+    }
+
+    /// Its end is over before the next one gives up, however slow the disk (#352): the settings
+    /// and a change at work while the window closes, the settings again once it is gone, then the
+    /// log's last lines.
+    #[test]
+    fn a_new_start_waits_longer_than_the_slowest_end() {
+        let end = mcl_settings::CLOSING
+            + crate::app::OWN_CHANGES_AT_THE_END
+            + crate::prefs::AFTER_THE_WINDOW
+            + crate::startup::LOG_AT_THE_END;
+        let spare = Duration::from_secs(2);
+        assert!(HANDOVER_WAIT >= end + spare, "{HANDOVER_WAIT:?}, {end:?}");
     }
 
     /// `/exit` to a copy that quits before its answer is out (#98): no answer while it still

@@ -42,8 +42,8 @@ const AT_THE_QUESTION: Duration = Duration::from_secs(1);
 const AT_THE_END: Duration = Duration::from_secs(3);
 
 /// How long a save that wasn't done when the window closed is waited for once the window is gone.
-/// With it the lock goes within the time a new start waits for it (instance.rs, `HANDOVER_WAIT`).
-const AFTER_THE_WINDOW: Duration = Duration::from_secs(8);
+/// A new start waits for longer than all of the end together (instance.rs, `HANDOVER_WAIT`).
+pub const AFTER_THE_WINDOW: Duration = Duration::from_secs(8);
 
 /// The window is gone: a save it didn't see the end of is waited for, since the program's end would
 /// cut it off. The log says when the last change is lost.
