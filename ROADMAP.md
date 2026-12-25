@@ -152,9 +152,13 @@ changelog says.
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ A build other people get holds no folder or name of the computer that made it (`-ToShare`), and a check that finds one ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - 🔄 A zip for testers, built and checked by one script: the program, its licences and a read-me in plain words; the first one waits for its trial in the virtual machines ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ One constant for each act that changes a PC, all off today: none can be set while its button starts nothing, and a button that is off takes no click ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
+  - ✅ The licence texts of every library built into the program, gathered from their own sources for the copies people get; one without a text fails by name ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+    - ✅ A library's list no longer brings what only other parts of its repository use; a licence file without a text, and somebody else's library kept in the same repository, stop it by name. Once the app cleans, the read-me has to say that databases stay ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The Windows 7 import list has the functions the next pages need, and CI knows the folders of the release and installer scripts and runs their tests ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ The Windows 7 import list has the six functions that tell which programs are running, for Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
@@ -163,6 +167,8 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the tests of a data folder set aside while another program has it open: the time runs from the rename, or the test says when it is over ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the timed tests of the log, the settings, the restore point helper and the channel between two copies of the app: they check what the code did, and only a hang reaches their limits ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
+  - ✅ The program takes Windows' own libraries from Windows, most of them at their first use, draws with Windows' own OpenGL only, and says which update a Windows 7 lacks ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - 🔄 On Windows 7 Mister Cleaner stays open while a screen reader or another program listens through UI Automation: an event Windows 7 refuses is left out and named in the log; to be run in the 64-bit Windows 7 test machine ([#345](https://github.com/anefzaoui/mistercleaner/issues/345))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
     - 📋 Software drawing
@@ -215,6 +221,11 @@ Phase E, the classic cleaner's features done properly:
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
   - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
+    - 📋 Small points left: two entries whose uninstallers are both too long to read count as the same one; an entry in both views whose name differs only in letter case is matched by our own rule, not Windows'; the buttons that stay off have no click test of their own on this page; the spec doesn't say yet where an uninstaller named without a folder is looked for
+  - 🔄 Uninstall starts the selected program's own uninstaller, with a question before every start
+    - ✅ Agreed: a program's own uninstaller may be started, which can't be undone by us, with a question before every start ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+    - ✅ The rules for what is started, and when nothing is
+    - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; closed in every build until it is proven in test machines
   - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share

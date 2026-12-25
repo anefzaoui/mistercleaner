@@ -25,6 +25,9 @@ pub mod admin_home;
 /// own (`win32/own.rs`).
 pub mod own;
 
+/// The first step of every start: Windows' libraries from Windows' folder, in a file of its own too.
+pub mod first;
+
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
@@ -34,6 +37,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// Starting a program's own uninstaller (#21), in a file of its own too.
+pub mod uninstaller;
 
 use crate::fit::Px;
 use crate::prefs::PersonsFile;

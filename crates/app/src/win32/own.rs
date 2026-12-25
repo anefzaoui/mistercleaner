@@ -6,8 +6,8 @@
 //!   without sharing its deletion, so its name stays its own and no folder above it moves; and
 //!   checked to be the file this process runs, by asking Windows about the file, not by its path.
 //! - **Windows' own DLLs come from Windows' folder** ([`system_dlls_first`]), for the app and for
-//!   the helpers, which inherit it; a helper looks nowhere else for one it loads later
-//!   ([`system_dlls_only`]). The program's own manifest is in the program (build.rs).
+//!   the helpers, which inherit it; every start looks nowhere else for one it loads later
+//!   (`win32::first`). The program's own manifest is in the program (build.rs).
 //! - An elevated copy that can't have both starts no helper and says why. A copy that isn't
 //!   elevated starts them as any program would: its helpers have no more rights than the
 //!   programs around it.
@@ -234,7 +234,7 @@ fn only_admins_change(folder: &OwnedHandle) -> bool {
 }
 
 /// A function of kernel32 that Windows 7 may lack.
-fn kernel32(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
+pub(super) fn kernel32(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     let module = super::wide("kernel32.dll");
     // SAFETY: NUL-terminated names; kernel32 is in every process.
@@ -268,21 +268,6 @@ fn system_dlls_first() -> bool {
             (&raw const flags).cast(),
             std::mem::size_of_val(&flags),
         ) != 0
-    }
-}
-
-/// First thing in a helper: a DLL it loads by name from now on comes from Windows' folder alone.
-/// (Windows 7 has this with its update KB2533623; without it, nothing changes.)
-pub fn system_dlls_only() {
-    use windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32;
-    type SetDirectories = unsafe extern "system" fn(u32) -> i32;
-    if let Some(f) = kernel32(c"SetDefaultDllDirectories") {
-        // SAFETY: SetDefaultDllDirectories' signature: flags in, a BOOL out.
-        unsafe {
-            let set =
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, SetDirectories>(f);
-            set(LOAD_LIBRARY_SEARCH_SYSTEM32);
-        }
     }
 }
 

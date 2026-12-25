@@ -13,6 +13,9 @@ use super::plain::plain;
 use super::{Data, Found, Hive, MOST_ITEMS, Pc, Value, command, local_dir, local_file, variables};
 use crate::appicons::{Known, main_program, parse_icon_location};
 
+pub mod run;
+pub mod start;
+
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 /// A day, as an entry's `InstallDate` tells it.
@@ -33,8 +36,11 @@ impl std::fmt::Display for Day {
 /// One installed program, as its entry tells it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
-    /// The entry's own id: its hive and key. It stays with it from one reading to the next.
+    /// The entry's own id: its hive and key, letter for letter (two keys that only our lower case
+    /// makes one are two entries). It stays with it from one reading to the next.
     pub id: String,
+    /// Where its entry is: whose registry, and the key's own name.
+    pub at: (Hive, String),
     pub name: String,
     /// Whom it is installed for, when another of the same name is installed for others.
     pub whose: Option<&'static str>,
@@ -170,7 +176,7 @@ fn products_icon(product: &str, pc: &dyn Pc) -> Option<String> {
 }
 
 /// The program an entry describes, or none when Windows' own list leaves it out.
-fn program(place: &str, key: &str, v: Values, pc: &dyn Pc) -> Option<Program> {
+fn program(hive: Hive, place: &str, key: &str, v: &Values, pc: &dyn Pc) -> Option<Program> {
     if v.number("SystemComponent") == Some(1) || v.text("ParentKeyName").is_some() {
         return None;
     }
@@ -190,7 +196,8 @@ fn program(place: &str, key: &str, v: Values, pc: &dyn Pc) -> Option<Program> {
         None => return None,
     };
     Some(Program {
-        id: format!("{place}\n{}", key.to_lowercase()),
+        id: format!("{place}\n{key}"),
+        at: (hive, key.to_string()),
         whose: None,
         publisher: v.shown("Publisher"),
         version: v.shown("DisplayVersion"),
@@ -239,7 +246,7 @@ pub fn programs(pc: &dyn Pc) -> Listed {
                 refused += 1;
                 continue;
             };
-            let Some(mut p) = program(place, &key, Values(values), pc) else {
+            let Some(mut p) = program(hive, place, &key, &Values(values), pc) else {
                 continue;
             };
             let key = key.to_lowercase();

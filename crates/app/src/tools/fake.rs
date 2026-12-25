@@ -25,6 +25,8 @@ pub struct FakePc {
     variables: BTreeMap<String, String>,
     pub seven: bool,
     pub only_32_bit: bool,
+    /// Keys that went while a test ran.
+    gone: RefCell<Vec<(Hive, String)>>,
     asked: RefCell<Vec<PathBuf>>,
     opened: RefCell<Vec<PathBuf>>,
 }
@@ -166,6 +168,11 @@ impl FakePc {
         self
     }
 
+    /// The key goes, as when an uninstaller removes it.
+    pub fn forget(&self, hive: Hive, key: &str) {
+        self.gone.borrow_mut().push((hive, key.into()));
+    }
+
     /// A key that is listed, and that nothing is found by its name.
     pub fn unopened_key(mut self, hive: Hive, key: &str) -> FakePc {
         self.unopened.push((hive, key.into()));
@@ -261,6 +268,9 @@ impl Reader for FakePc {
         !self.only_32_bit
     }
     fn raw_values(&self, hive: Hive, key: &str) -> Result<Vec<Raw>, String> {
+        if self.gone.borrow().contains(&(hive, key.into())) {
+            return Ok(Vec::new());
+        }
         if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
             return Err("access denied".into());
         }
@@ -351,6 +361,10 @@ impl Pc for FakePc {
     fn look(&self, path: &Path) -> Look {
         self.note(path);
         self.at.get(&opens(path)).cloned().unwrap_or(Look::Nothing)
+    }
+    fn look_whole(&self, path: &Path) -> Look {
+        self.note(path);
+        self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());

@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Found, Pc, is_device, local_file, variables};
+use super::{Found, Pc, file_to_start, is_device, local_file, variables};
+
+/// How a path is judged: [`local_file`] for a list, [`file_to_start`] for a start.
+type Judge = fn(&Path, &dyn Pc) -> Found;
 
 /// The file endings a command's program may have; without one, `.exe` is meant.
 const PROGRAMS: [&str; 7] = ["exe", "com", "bat", "cmd", "scr", "msc", "lnk"];
@@ -17,7 +20,7 @@ pub fn program(command: &str, pc: &dyn Pc) -> Found {
     let Some(command) = variables(command, pc) else {
         return Found::TooLong;
     };
-    let (found, args) = first(command.trim(), pc);
+    let (found, args) = first(command.trim(), pc, local_file);
     carried(found, args, pc)
 }
 
@@ -25,7 +28,7 @@ pub fn program(command: &str, pc: &dyn Pc) -> Found {
 /// of the path.
 pub fn of_shortcut(target: &str, arguments: &str, pc: &dyn Pc) -> Found {
     let arguments = variables(arguments, pc).unwrap_or_default();
-    carried(in_windows(target, pc), &arguments, pc)
+    carried(in_windows(target, pc, local_file), &arguments, pc)
 }
 
 /// `found`, or for `rundll32` the library in its arguments.
@@ -36,7 +39,7 @@ fn carried(found: Found, args: &str, pc: &dyn Pc) -> Found {
         && let Some(lib) = library(args)
     {
         // A library that isn't there says more than the carrier that is.
-        return match in_windows(&lib, pc) {
+        return match in_windows(&lib, pc, local_file) {
             Found::NoFile => found,
             other => other,
         };
@@ -44,27 +47,79 @@ fn carried(found: Found, args: &str, pc: &dyn Pc) -> Found {
     found
 }
 
+/// What a command line gives for starting it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// The program, every link on the way resolved, and its arguments as they stand there.
+    One(PathBuf, String),
+    /// It has no quotes, and more than one program fits: which one is meant can't be told.
+    Several,
+    /// No program to start, and why.
+    Not(Found),
+}
+
+/// The program `command` starts, to start it: `rundll32` itself, not its library, and only when
+/// no other can be meant. [`program`] says whose a line is; this is stricter.
+pub fn to_start(command: &str, pc: &dyn Pc) -> Line {
+    let Some(command) = variables(command, pc) else {
+        return Line::Not(Found::TooLong);
+    };
+    let command = command.trim();
+    let one = |p: PathBuf, args: &str| Line::One(p, args.trim_start().to_string());
+    if command.starts_with('"') {
+        return match first(command, pc, file_to_start) {
+            (Found::File(p), args) => one(p, args),
+            (other, _) => Line::Not(other),
+        };
+    }
+    let mut found: Option<(PathBuf, &str)> = None;
+    let mut unclear = None;
+    for cut in cuts(command) {
+        let (path, args) = command.split_at(cut);
+        match in_windows(path, pc, file_to_start) {
+            Found::File(p) => match &found {
+                // A second blank after the program names it again.
+                Some((is, _)) if *is == p => {}
+                Some(_) => return Line::Several,
+                None => found = Some((p, args)),
+            },
+            // It may be a program, and Windows would start that one.
+            other @ (Found::Unread | Found::Online | Found::Misread) => unclear = Some(other),
+            _ => {}
+        }
+    }
+    match (unclear, found) {
+        (Some(why), _) => Line::Not(why),
+        (None, Some((p, args))) => one(p, args),
+        (None, None) => Line::Not(first(command, pc, file_to_start).0),
+    }
+}
+
+/// Where the program's path may end in a line without quotes: at each blank, and at its end.
+fn cuts(command: &str) -> impl Iterator<Item = usize> {
+    command
+        .char_indices()
+        .take(MOST_PATH)
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(i, _)| i)
+        .chain([command.len()])
+}
+
 /// The program at the start of `command`, and what follows it.
-fn first<'a>(command: &'a str, pc: &dyn Pc) -> (Found, &'a str) {
+fn first<'a>(command: &'a str, pc: &dyn Pc, judge: Judge) -> (Found, &'a str) {
     if command.is_empty() {
         return (Found::NoFile, "");
     }
     if let Some(rest) = command.strip_prefix('"') {
         let (path, args) = rest.split_once('"').unwrap_or((rest, ""));
-        return (in_windows(path, pc), args);
+        return (in_windows(path, pc, judge), args);
     }
     // Without quotes, Windows tries the text up to each blank in turn: `C:\Program Files\a.exe -x`
     // is "C:\Program", then "C:\Program Files\a.exe".
-    let cuts = command
-        .char_indices()
-        .take(MOST_PATH)
-        .filter(|(_, c)| c.is_whitespace())
-        .map(|(i, _)| i)
-        .chain([command.len()]);
     let mut nothing = Found::Missing;
-    for (n, cut) in cuts.enumerate() {
+    for (n, cut) in cuts(command).enumerate() {
         let (path, args) = command.split_at(cut);
-        match in_windows(path, pc) {
+        match in_windows(path, pc, judge) {
             Found::Missing | Found::NoFile | Found::TooLong => {}
             // The program may be there, whatever the longer cuts say.
             Found::Unread => {
@@ -102,20 +157,20 @@ fn first<'a>(command: &'a str, pc: &dyn Pc) -> (Found, &'a str) {
 /// The file `path` names: a whole path, or a program's bare name, looked for where Windows looks
 /// (its App Paths entry, System32, the Windows folder, the folders of `PATH`). Without an ending,
 /// `.exe` is tried too.
-fn in_windows(path: &str, pc: &dyn Pc) -> Found {
+fn in_windows(path: &str, pc: &dyn Pc, judge: Judge) -> Found {
     let path = path.trim();
     if path.is_empty() {
         return Found::NoFile;
     }
     let bare = !path.contains(['\\', '/', ':']);
     let named = |p: &Path| -> Found {
-        let found = local_file(p, pc);
+        let found = judge(p, pc);
         if has_ending(p) || !matches!(found, Found::Missing | Found::Folder | Found::Unread) {
             return found;
         }
         let mut exe = p.as_os_str().to_os_string();
         exe.push(".exe");
-        match local_file(Path::new(&exe), pc) {
+        match judge(Path::new(&exe), pc) {
             Found::Missing | Found::Folder => found,
             other => other,
         }
@@ -138,7 +193,7 @@ fn in_windows(path: &str, pc: &dyn Pc) -> Found {
         .app_path(&with_exe)
         .and_then(|p| variables(p.trim().trim_matches('"'), pc))
     {
-        let found = local_file(Path::new(&p), pc);
+        let found = judge(Path::new(&p), pc);
         if !matches!(found, Found::Missing | Found::Folder) {
             return found;
         }

@@ -1,5 +1,6 @@
 //! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them for people. (Other pages will change a PC too, such as Browser
+//! `false`: nothing in the app starts any of them for people. (Uninstall's start is there, open in a
+//! test machine only. Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
