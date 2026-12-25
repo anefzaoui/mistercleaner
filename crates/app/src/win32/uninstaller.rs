@@ -14,13 +14,14 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{ERROR_CANCELLED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 
 use super::programs::{ThisPc, asked_as};
 use crate::tools::uninstall::Program;
-use crate::tools::uninstall::run::{self, News, Not, Open, Starter, Yes};
+use crate::tools::uninstall::run::{self, News, Not, Open, Stands, Starter, Yes};
 use crate::tools::uninstall::start::{self, Cant, Here, Start};
 
 /// Whether this Mister Cleaner may start an uninstaller: when [`crate::abilities::UNINSTALL`] says
@@ -239,16 +240,26 @@ fn code_of(e: &std::io::Error) -> u32 {
 struct Process(Option<OwnedHandle>);
 
 impl Open for Process {
-    fn closed(&mut self) -> Option<u32> {
-        let process = self.0.as_ref()?;
+    fn wait(&mut self, most: Duration) -> Stands {
+        let Some(process) = self.0.as_ref() else {
+            return Stands::Unseen;
+        };
+        // `INFINITE` is the largest number: never that one.
+        let most = most.as_millis().min(u128::from(INFINITE - 1)) as u32;
         // SAFETY: an open process handle.
-        if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
-            return None;
+        match unsafe { WaitForSingleObject(process.as_raw_handle(), most) } {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Stands::Open,
+            _ => return Stands::Unseen,
         }
         let mut code = 0;
         // SAFETY: an open process handle; `code` receives the number.
         let ok = unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) };
-        (ok != 0).then_some(code)
+        if ok != 0 {
+            Stands::Closed(code)
+        } else {
+            Stands::Unseen
+        }
     }
 }
 

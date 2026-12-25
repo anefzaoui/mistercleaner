@@ -4,7 +4,8 @@
 //!
 //! An uninstaller that has closed says nothing certain: many copy themselves elsewhere, start the
 //! copy and close at once. So the program's entry alone decides what is said, and one that is
-//! still there is looked at for a while longer.
+//! still there is looked at for a while longer. It is looked at while the uninstaller is open too:
+//! one that stays, without a window or hung, doesn't hide that its program is gone (#356).
 
 use std::time::Duration;
 
@@ -12,9 +13,12 @@ use super::super::Pc;
 use super::Program;
 use super::start::{Cant, Here, Start, again, is_listed};
 
-/// How often, and how long, an entry is looked at after its uninstaller has closed: ten minutes.
+/// How often an entry is looked at, and how long after its uninstaller has closed: ten minutes.
 const PAUSE: Duration = Duration::from_secs(2);
 const LOOKS: usize = 300;
+/// How many looks in a row an entry has to be away before it is told as gone while its uninstaller
+/// is open: half a minute. One that is only written anew is back sooner.
+const AWAY: usize = 15;
 
 /// What the person is asked: a program, and what would be started for it.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +64,8 @@ pub enum News {
     Not(Not),
     /// It is open.
     Open,
+    /// It is still open, and its program has been away from the list for a while.
+    Gone,
     /// It has closed, or Windows can't follow it: which, says the code.
     Closed {
         /// Whether its program is still in the list; none when that couldn't be read.
@@ -71,10 +77,20 @@ pub enum News {
     Looking,
 }
 
+/// How a started uninstaller stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Open,
+    /// It has closed, with this code.
+    Closed(u32),
+    /// Windows can't follow it.
+    Unseen,
+}
+
 /// An uninstaller that was started.
 pub trait Open {
-    /// Waits until it has closed, and gives its code; none when Windows can't follow it.
-    fn closed(&mut self) -> Option<u32>;
+    /// Waits until it has closed, but no longer than `most`.
+    fn wait(&mut self, most: Duration) -> Stands;
 }
 
 /// Who starts uninstallers: Windows, or a stand-in.
@@ -102,7 +118,36 @@ pub fn go(
         }
     };
     tell(News::Open);
-    let code = open.closed();
+    let mut away = 0;
+    let code = loop {
+        match open.wait(PAUSE) {
+            Stands::Open => {}
+            Stands::Closed(code) => break Some(code),
+            Stands::Unseen => break None,
+        }
+        let heard = match is_listed(&program, pc) {
+            Some(false) => {
+                away += 1;
+                away != AWAY || tell(News::Gone)
+            }
+            // It is back: a new version, or the same one after all.
+            Some(true) => {
+                let told = away >= AWAY;
+                away = 0;
+                !told || tell(News::Open)
+            }
+            // Not known: what was told stays, and what wasn't yet is counted anew.
+            None => {
+                if away < AWAY {
+                    away = 0;
+                }
+                true
+            }
+        };
+        if !heard {
+            return;
+        }
+    };
     let mut listed = is_listed(&program, pc);
     let mut heard = tell(News::Closed { listed, code });
     for _ in 0..LOOKS {

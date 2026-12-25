@@ -169,6 +169,44 @@ fn one_place_starts_and_one_place_says_yes() {
     assert_eq!(text(starter).matches("by_its_path(").count(), 2);
 }
 
+/// How a process stands: this one runs, and so the wait gives up; and there is one that Windows gave
+/// none for.
+#[test]
+fn a_running_process_is_open_and_none_is_unseen() {
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    };
+    let rights = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+    // SAFETY: a plain call for this process.
+    let own = unsafe { OpenProcess(rights, 0, std::process::id()) };
+    assert!(!own.is_null());
+    // SAFETY: just opened, and owned once.
+    let mut own = Process(Some(unsafe { OwnedHandle::from_raw_handle(own as _) }));
+    assert_eq!(own.wait(Duration::from_millis(20)), Stands::Open);
+    assert_eq!(Process(None).wait(Duration::MAX), Stands::Unseen);
+}
+
+/// This test program itself, asked only for one test's name: it ends, and its code is told.
+#[test]
+fn a_process_that_ended_is_closed_with_its_code() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    for (argument, code) in [("--list", 0), ("--no-such-option", 101)] {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["no_test_has_this_name", argument])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut it = Process(Some(child.into()));
+        let ended = it.wait(Duration::from_secs(60));
+        assert_eq!(ended, Stands::Closed(code), "{argument}");
+    }
+}
+
 /// In a test machine: every entry whose name starts with `MCL_VM_NAME` is asked for and started
 /// with the real way, one after the other, and what is told is printed for the script that put
 /// the made-up uninstallers there. `MCL_VM_ANSWER=no` only prints what would be started.

@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::rc::Rc;
 
 use super::super::super::Hive;
 use super::super::super::fake::FakePc;
@@ -49,8 +50,8 @@ struct StandIn {
 struct Ends(Option<u32>);
 
 impl Open for Ends {
-    fn closed(&mut self) -> Option<u32> {
-        self.0
+    fn wait(&mut self, _: Duration) -> Stands {
+        self.0.map_or(Stands::Unseen, Stands::Closed)
     }
 }
 
@@ -91,12 +92,12 @@ const ALL: usize = usize::MAX;
 
 #[test]
 fn a_program_that_is_gone_is_told_once_its_uninstaller_has_closed() {
-    // The entry goes while the uninstaller is open: the made-up PC changes in `closed`.
+    // The entry goes while the uninstaller is being started.
     struct Removes<'a>(&'a FakePc);
     struct Waits;
     impl Open for Waits {
-        fn closed(&mut self) -> Option<u32> {
-            Some(0)
+        fn wait(&mut self, _: Duration) -> Stands {
+            Stands::Closed(0)
         }
     }
     impl Starter for Removes<'_> {
@@ -199,4 +200,113 @@ fn a_change_after_the_end_is_told() {
         closed(Some(false)),
     ];
     assert_eq!(told.into_inner(), want);
+}
+
+/// An uninstaller that stays open for as many looks as `there` has letters, and closes then with 0.
+/// At each look the entry is there (`+`), away (`-`) or can't be read (`?`). What was told, and at
+/// which look; after `hears` pieces of news nobody listens.
+fn stays(there: &str, hears: usize) -> Vec<(usize, News)> {
+    struct Stays {
+        pc: Rc<FakePc>,
+        there: String,
+        look: Rc<Cell<usize>>,
+    }
+    impl Open for Stays {
+        fn wait(&mut self, most: Duration) -> Stands {
+            assert_eq!(most, PAUSE);
+            let Some(now) = self.there.chars().nth(self.look.get()) else {
+                return Stands::Closed(0);
+            };
+            self.look.set(self.look.get() + 1);
+            let path = format!(r"{UNINSTALL}\x");
+            self.pc.restore(Hive::Machine, &path);
+            self.pc.lock(Hive::Machine, &path, now == '?');
+            if now == '-' {
+                self.pc.forget(Hive::Machine, &path);
+            }
+            Stands::Open
+        }
+    }
+    struct Starts(Rc<FakePc>, String, Rc<Cell<usize>>);
+    impl Starter for Starts {
+        fn start(&self, _: &Start) -> Result<Box<dyn Open>, Not> {
+            Ok(Box::new(Stays {
+                pc: self.0.clone(),
+                there: self.1.clone(),
+                look: self.2.clone(),
+            }))
+        }
+    }
+    let (pc, look) = (Rc::new(installed(COMMAND)), Rc::new(Cell::new(0)));
+    let told = RefCell::new(Vec::new());
+    let tell = |n| {
+        told.borrow_mut().push((look.get(), n));
+        told.borrow().len() < hears
+    };
+    let starts = Starts(pc.clone(), there.into(), look.clone());
+    go(yes(), here(), &*pc, &starts, &|_| {}, &tell);
+    let mut told = told.into_inner();
+    told.retain(|(_, n)| *n != News::Looking);
+    told
+}
+
+fn closed(listed: bool) -> News {
+    News::Closed {
+        listed: Some(listed),
+        code: Some(0),
+    }
+}
+
+/// An uninstaller that stays open after its program went: told once, after half a minute.
+#[test]
+fn a_program_that_is_gone_is_told_while_its_uninstaller_is_open() {
+    let there = format!("++{}", "-".repeat(3 * AWAY));
+    let all = there.len();
+    let want = [
+        (0, News::Open),
+        (2 + AWAY, News::Gone),
+        (all, closed(false)),
+    ];
+    assert_eq!(stays(&there, ALL), want);
+    // Closed before that: only its end is told.
+    let there = "-".repeat(AWAY - 1);
+    assert_eq!(
+        stays(&there, ALL),
+        [(0, News::Open), (AWAY - 1, closed(false))]
+    );
+    // Nobody listens any more: nothing is looked at after that.
+    let there = "-".repeat(3 * AWAY);
+    assert_eq!(stays(&there, 2), [(0, News::Open), (AWAY, News::Gone)]);
+}
+
+/// An entry that is only written anew is away for a moment, however often: it isn't told as gone.
+/// Neither is one that couldn't be read in between: the looks count only in a row.
+#[test]
+fn an_entry_that_is_away_for_a_moment_isnt_gone() {
+    let short = "-".repeat(AWAY - 1);
+    for there in [
+        format!("+{short}+{short}+"),
+        format!("{short}?{short}+"),
+        "?".repeat(3 * AWAY) + "+",
+    ] {
+        let want = [(0, News::Open), (there.len(), closed(true))];
+        assert_eq!(stays(&there, ALL), want, "{there}");
+    }
+}
+
+/// A program that comes back after it was told as gone, as with an update, is told as open again.
+/// An entry that can't be read then says nothing new.
+#[test]
+fn a_program_that_comes_back_is_told() {
+    let away = "-".repeat(AWAY);
+    let there = format!("{away}?+{away}+");
+    let want = [
+        (0, News::Open),
+        (AWAY, News::Gone),
+        (AWAY + 2, News::Open),
+        (2 * AWAY + 2, News::Gone),
+        (2 * AWAY + 3, News::Open),
+        (there.len(), closed(true)),
+    ];
+    assert_eq!(stays(&there, ALL), want);
 }

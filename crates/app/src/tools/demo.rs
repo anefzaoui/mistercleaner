@@ -241,7 +241,7 @@ pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
 /// machine: it can be pressed, the question (with a long command, as administrator, for an entry that
 /// lies, for a product of Windows' installer, while one that isn't waited for may be open), and what is
 /// said after it.
-pub const STARTS: [&str; 18] = [
+pub const STARTS: [&str; 19] = [
     "ready",
     "ask",
     "ask-long",
@@ -252,6 +252,7 @@ pub const STARTS: [&str; 18] = [
     "cant",
     "silent",
     "open",
+    "open-gone",
     "left",
     "gone",
     "still",

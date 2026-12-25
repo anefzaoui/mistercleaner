@@ -692,6 +692,40 @@ fn what_became_of_it_is_said() {
     }
 }
 
+/// A program that is gone while its uninstaller stays open: that is said and the list is read again,
+/// also when it comes back; the button waits until the person doesn't.
+#[test]
+fn a_program_that_went_before_its_uninstaller_closed_is_said() {
+    let mut page = Page::new();
+    page.draw(vec![]);
+    page.asked(1);
+    page.yes();
+    page.told(News::Open);
+    assert!(!page.st.due.is_asked());
+    for (news, want) in [
+        (News::Gone, "but its uninstaller is still open."),
+        (News::Open, "is open. Follow its window."),
+        (News::Gone, "but its uninstaller is still open."),
+    ] {
+        page.st.due = Default::default();
+        page.told(news);
+        assert!(page.says().contains(want), "{want} in {}", page.says());
+        assert!(page.st.due.is_asked(), "{news:?}: the list is read again");
+        assert!(page.st.asking.waits(), "{news:?}");
+        assert_eq!(page.st.asking.off(1), Some("An uninstaller is open."));
+    }
+    let at = place_of(&mut page, super::super::DONT_WAIT).expect("the link");
+    page.click(at);
+    assert!(!page.st.asking.waits());
+    let says = page.says();
+    assert!(says.contains("no longer in the list"), "{says}");
+    assert!(says.contains("may still be open"), "{says}");
+    // Nobody tells more: what is known of the program stays.
+    page.tell.clear();
+    page.until(|p| p.st.asking.going[0].news.is_none());
+    assert_eq!(page.says(), "Example Chat is no longer in the list.");
+}
+
 /// Windows' installer closes with numbers that say more; another program's numbers say nothing.
 #[test]
 fn windows_installers_numbers_are_told() {
@@ -760,6 +794,7 @@ fn each_picture_shows_its_state() {
         ("unseen", "whether it has"),
         ("second", "Example Writer is"),
         ("open", "Don't wait for it"),
+        ("open-gone", "but its uninstaller is still"),
         ("left", "no longer"),
         ("gone", "no longer in"),
         ("still", "still in the"),
