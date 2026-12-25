@@ -183,14 +183,16 @@ first step out, for comparison, `update` starts as an administrator's copy witho
 and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
 
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
-again for 10 s: a starting copy takes its command once it listens, and an ending one, which
-answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
-the app again at once still leaves one copy. A launch still turned away after 10 s (a copy that
-holds the lock but doesn't take commands) ends, and says why in `logs\launch.log` in the data
-folder (`mcl.log` is the running copy's alone). A lock nobody can take (no data folder, a file in
-its place, an access rule) is not waited for: the copy runs on its own and its log says why. The
-launch passes its right to the foreground on only once the running copy has taken its command,
-to that copy; the window tries to come forward for a second, then flashes its taskbar button.
+again for 25 s, longer than the slowest end: a starting copy takes its command once it listens, and
+an ending one, which answers `gone` once its window has closed, leaves it the lock, so closing the
+window and starting the app again at once still leaves one copy. A launch still turned away after
+that (a copy that holds the lock but doesn't take commands) ends, and says why in `logs\launch.log`
+in the data folder (`mcl.log` is the running copy's alone). The settings are read only with the lock
+held, so a new start never reads them while the last copy still saves. A lock nobody can take (no
+data folder, a file in its place, an access rule) is not waited for: the copy runs on its own and
+its log says why. The launch passes its right to the foreground on only once the running copy has
+taken its command, to that copy; the window tries to come forward for a second, then flashes its
+taskbar button.
 
 When the window closes, the channel's gate closes first, under the lock it hands commands over
 under, and what came before it is taken: a command is either taken by the window, which then
