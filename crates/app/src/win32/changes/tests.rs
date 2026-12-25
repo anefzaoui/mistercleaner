@@ -2345,8 +2345,9 @@ fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegK
     }
 }
 
-/// Nothing outside the tests cleans or deletes for good yet, and no app is removed past the engine: Run Cleaner (#19) is built in steps,
-/// and the step that puts it behind its button changes this test. The engine is opened in one place
+/// Nothing outside the tests cleans or deletes for good yet, and no app is removed past the engine:
+/// Run Cleaner (#19) is built in steps, and the step that puts it behind its button changes this
+/// test. The engine is opened in one place
 /// only, `own_changes/door.rs`, and nobody gets there without asking whether the act is closed.
 #[test]
 fn nothing_starts_a_clean_yet() {
