@@ -64,8 +64,9 @@ impl Act {
     pub fn allows(self, change: &Change) -> bool {
         match self {
             Act::SwitchStartup => is_startup_record(change),
-            // Each brings its list with the page that needs it.
-            Act::FixRegistry | Act::RemoveApps => false,
+            Act::FixRegistry => is_own_entry(change),
+            // It brings its list with the page that needs it.
+            Act::RemoveApps => false,
         }
     }
 }
@@ -78,6 +79,16 @@ fn is_startup_record(change: &Change) -> bool {
             let below = below.and_then(|p| p.strip_prefix('\\'));
             key.root == RegRoot::CurrentUser
                 && below.is_some_and(|k| ["run", "startupfolder"].contains(&k))
+        }
+        _ => false,
+    }
+}
+
+/// A fix only takes out, never writes, and only of the account's own registry.
+fn is_own_entry(change: &Change) -> bool {
+    match change {
+        Change::DeleteValue { key, .. } | Change::DeleteKey { key } => {
+            key.root == RegRoot::CurrentUser && !key.path.is_empty()
         }
         _ => false,
     }

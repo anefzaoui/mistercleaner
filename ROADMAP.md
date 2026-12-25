@@ -197,7 +197,9 @@ Phase E, the classic cleaner's features done properly:
     - ✅ A registry key goes as the preview saw it, or stays: everything in it is compared when its backup is saved and again right before it is removed; and what its undo writes back is put on the disk before the journal says "undone"
     - ✅ A registry key with an empty value in it can be read whole, so it can be saved, removed and put back; before, such a key was refused ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
     - ✅ After a cut, zeros at the very end of the journal are taken off like half a line, unless something is held that no line tells of; saved copies of keys and empty folders that a cut left before their lines go at the next start, a finished copy only when its key is there just as it was
-    - 🔄 At most 50,000 files are held at once: a clean takes what fits, in the order given, and says how many wait for the next one; what was put back or freed makes room again (still to do: that number measured in a 32-bit program)
+    - ✅ At most 50,000 files are held at once: a clean takes what fits, in the order given, and says how many wait for the next one; what was put back or freed makes room again (measured with small files, debug builds: 50,000 at once take 124 MB of memory in the 64-bit program and 85 MB in the 32-bit one)
+    - 🔄 One clean deleted for good by its number, beside others that stay: its files, the saved copies of its keys, and the old data of its registry values, which leaves the journal; the removal is on the disk first, so no power cut brings it back; a cut deletion is finished at the next start (still to do: its hard power cuts in the test machines; no button until they have passed)
+    - ✅ What another program writes while a batch or its undo is under way is left as it is: each registry value, key and emptied file is looked at again right before it is written; and repairs of the registry are a kind of their own, whose undo stays until the person deletes it ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
     - 🔄 The hard power cut: a program for the test machines that cleans and undoes until its machine is switched off, and one that then looks at every file, every registry key and the journal, for the computer's engine and the person's own
       - ✅ On Windows 11 the test finds the fault it is there for: with the engine from before the fix, registry keys were lost in each of three runs, when the registry was written between the cleaning and the undo (the loop forces that write; 15 cuts without it didn't show the fault)
       - 📋 The long rounds on Windows 11, 10 and 7, and a short one on the final build: nothing in the app opens the engine before both have passed
@@ -209,9 +211,15 @@ Phase E, the classic cleaner's features done properly:
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 🔄 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
-  - ✅ The rules of the first six checks (Missing Shared DLLs, Unused File Extensions, Applications, Application Paths, Run At Startup, MUI Cache), tried on a made-up PC; the page doesn't use them yet
-  - 📋 The scan and its list, each entry with why it is there, and Save to text file
-  - 📋 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
+  - ✅ The rules of the first six checks (Missing Shared DLLs, Unused File Extensions, Applications, Application Paths, Run At Startup, MUI Cache), tried on a made-up PC
+  - ✅ The scan and its list, each entry with why it is there, and Save to text file
+  - 🔄 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
+    - ✅ The page's side: the question, the issues one by one, the result with its Undo, tried on a made-up PC; no build people get can fix anything yet
+    - ✅ The backup as Windows' own `.reg` text, read back by Windows in a test
+    - 🔄 The change engine's side: each entry judged again after its preview and before its removal; only in tests so far
+    - ✅ Past fixes: the earlier ones in the panel Custom Clean has for its cleans, undone whole or entry by entry, kept until the person deletes them; tried on a made-up PC
+    - ✅ A fix, its undo and its backup file on the real registry, in a key of the test's own
+    - 📋 The same at the real places in a test machine, then the app's own way to the change engine
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
   - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box

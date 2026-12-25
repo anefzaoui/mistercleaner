@@ -2,9 +2,135 @@
 
 use super::{
     Cleaned, Counts, CutFile, Day, Deleted, End, Failed, Fate, Goes, Held, How, ItemCleaned, Kept,
-    Moment, NotDeleted, OpenProgram, Past, PastState, Progress, PutBack, Why,
+    Moment, NotDeleted, OpenProgram, Past, PastState, Progress, PutBack, Whose, Why,
 };
+use crate::list::Command;
 use crate::pages::custom::{count_text, size_text};
+
+/// What the panel calls the earlier cleans, or the Registry section's earlier fixes.
+impl Whose {
+    fn pick<T>(self, cleans: T, fixes: T) -> T {
+        match self {
+            Whose::Cleans => cleans,
+            Whose::Fixes => fixes,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        self.pick("Past cleans", "Past fixes")
+    }
+
+    pub fn none_yet(self) -> &'static str {
+        self.pick("No cleans yet.", "No fixes yet.")
+    }
+
+    pub fn reading(self) -> &'static str {
+        self.pick(
+            "Reading the list of cleans...",
+            "Reading the list of fixes...",
+        )
+    }
+
+    /// With nothing selected; `deletes`: deleting for good is offered too.
+    pub fn select(self, deletes: bool) -> &'static str {
+        if deletes {
+            self.pick(
+                "Select a clean to undo it or to delete its files for good.",
+                "Select a fix to undo it or to delete its backup for good.",
+            )
+        } else {
+            self.pick("Select a clean to undo it.", "Select a fix to undo it.")
+        }
+    }
+
+    pub fn nothing(self, deletes: bool) -> &'static str {
+        if deletes {
+            self.pick(
+                "No clean has anything that can be put back or deleted.",
+                "No fix has anything that can be put back or deleted.",
+            )
+        } else {
+            self.pick(
+                "No clean has anything that can be put back.",
+                "No fix has anything that can be put back.",
+            )
+        }
+    }
+
+    /// The list, when it couldn't be read.
+    pub fn list_unread(self, f: &Failed) -> String {
+        match self {
+            Whose::Cleans => list_unread(f),
+            Whose::Fixes => format!(
+                "The list of fixes couldn't be read. {}{}",
+                reason(f),
+                if again(f) {
+                    " Press Past fixes to try again."
+                } else {
+                    ""
+                }
+            ),
+        }
+    }
+
+    /// The files or entries of one, when they couldn't be read.
+    pub fn files_unread(self, f: &Failed) -> Vec<String> {
+        match self {
+            Whose::Cleans => files_unread(f),
+            Whose::Fixes => vec![
+                "The entries of this fix couldn't be read.".into(),
+                reason(f),
+            ],
+        }
+    }
+
+    pub fn putting_back(self) -> &'static str {
+        self.pick("Putting files back...", "Putting entries back...")
+    }
+
+    pub fn files(self) -> &'static str {
+        self.pick("Files", "Entries")
+    }
+
+    pub fn reading_files(self) -> &'static str {
+        self.pick(
+            "Reading the list of files...",
+            "Reading the list of entries...",
+        )
+    }
+
+    pub fn no_files(self) -> &'static str {
+        self.pick("No files.", "No entries.")
+    }
+
+    /// The menu's command that shows them.
+    pub fn show(self) -> Command {
+        self.pick(Command::ShowFiles, Command::ShowEntries)
+    }
+
+    /// What an undo did.
+    pub fn put_back(self, b: &PutBack) -> Vec<String> {
+        let mut said = put_back(b);
+        if !b.notes.is_empty() {
+            said.truncate(1);
+            said.extend(b.notes.iter().cloned());
+        }
+        if self == Whose::Fixes && b.registry > 0 {
+            said.push("Scan for issues again for a list that is up to date.".into());
+        }
+        said
+    }
+
+    /// One of those a deletion is about.
+    pub fn which(self, p: &Past) -> String {
+        which_of(self.pick("Cleaned", "Fixed"), p)
+    }
+
+    /// How many fixes a deletion is about isn't said: they have no size to tell.
+    pub fn delete_question(self, h: Held, n: usize) -> (String, String) {
+        delete_question(h, self.pick(n, 1))
+    }
+}
 
 /// The most reasons the question gives a line each.
 const REASONS: usize = 4;
@@ -1032,13 +1158,13 @@ pub fn delete_question(h: Held, cleans: usize) -> (String, String) {
 
 /// Which clean the question is about, and what a deletion takes of it: "Cleaned: 15 December, 09:10
 /// (88 files, 14 MB)."
-pub fn which(p: &Past) -> String {
+fn which_of(done: &str, p: &Past) -> String {
     let h = deletable(p);
     let mut what = all_of(h);
     if h.files > 0 {
         what.push_str(&format!(", {}", size_text(h.bytes)));
     }
-    format!("Cleaned: {} ({what}).", moment(p.at))
+    format!("{done}: {} ({what}).", moment(p.at))
 }
 
 /// Beside what a deletion would take of the selected cleans: that these can't be undone.

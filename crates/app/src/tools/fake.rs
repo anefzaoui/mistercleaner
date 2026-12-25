@@ -109,6 +109,11 @@ impl FakePc {
         self.put(p, Look::Link(to.into()))
     }
 
+    /// A folder another disk is mounted on.
+    pub fn volume(self, p: &str) -> FakePc {
+        self.put(p, Look::Volume)
+    }
+
     /// A program file that names its company.
     pub fn program(self, p: &str, company: &str) -> FakePc {
         let mut pc = self.file(p);
@@ -305,7 +310,7 @@ impl Reader for FakePc {
         match self.look(path) {
             Look::File => {}
             Look::Unknown | Look::Online => return Contents::Unread,
-            Look::Nothing | Look::Dir | Look::Link(_) => return Contents::NoFile,
+            Look::Nothing | Look::Dir | Look::Volume | Look::Link(_) => return Contents::NoFile,
         }
         self.opened.borrow_mut().push(path.to_path_buf());
         match self.bytes.get(&opens(path)) {

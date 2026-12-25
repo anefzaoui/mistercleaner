@@ -493,6 +493,20 @@ fn verify(
     by_handle(h)
 }
 
+/// What the engine compares of a file or folder, from what its handle said.
+fn path_info_of(
+    info: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
+) -> PathInfo {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    PathInfo {
+        dir,
+        size: if dir { 0 } else { size },
+        modified: time(info.ftLastWriteTime) as u64,
+    }
+}
+
 // ---- The right to restore: an owner put back as it was ----
 
 /// `f` run with the right to restore (`SeRestorePrivilege`, which administrators have, turned
@@ -615,7 +629,7 @@ fn hive(root: RegRoot) -> SysResult<HKEY> {
 }
 
 /// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own.
-fn two_registry_views() -> SysResult<bool> {
+pub(super) fn two_registry_views() -> SysResult<bool> {
     super::windows_is_64_bit()
         .map_err(|e| io_error(&e, "whether this Windows is 64-bit couldn't be read"))
 }
@@ -623,7 +637,7 @@ fn two_registry_views() -> SysResult<bool> {
 /// The view every open of a key in `view` asks for, explicitly: the 64-bit one
 /// (`KEY_WOW64_64KEY`, the system's own) or the 32-bit programs' (`KEY_WOW64_32KEY`). 32-bit
 /// Windows has one view and ignores both.
-fn view_flag(view: RegView) -> u32 {
+pub(super) fn view_flag(view: RegView) -> u32 {
     use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY};
     match view {
         RegView::Native => KEY_WOW64_64KEY,
@@ -731,7 +745,7 @@ fn walk_key(key: &RegKey, access: u32) -> SysResult<KeyWalk> {
 
 /// [`walk_key`] for a method that acts on the key: a link on the way is
 /// [`ErrorKind::Changed`]; a missing key `None`.
-fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
+pub(super) fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
     match walk_key(key, access)? {
         KeyWalk::Key(h) => Ok(Some(h)),
         KeyWalk::Missing => Ok(None),
@@ -1001,16 +1015,38 @@ fn key_info(h: &RegKeyHandle) -> SysResult<(Option<String>, KeyInfo)> {
     }
 }
 
-/// Every value of the key open as `h`, raw as [`query_value`] reads them, in the order Windows
-/// lists them (`NtEnumerateValueKey`). A name that isn't valid Unicode is
+/// What is directly in a key, as far as it was read.
+pub(super) struct Listing<T> {
+    pub items: Vec<T>,
+    /// How many were left out since their name isn't valid Unicode.
+    pub odd: usize,
+    /// There are more than were asked for.
+    pub cut: bool,
+}
+
+/// Every value of the key open as `h` ([`values_up_to`]). A name that isn't valid Unicode is
 /// [`ErrorKind::Invalid`]: what couldn't be written back is never recorded.
 fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
+    let listing = values_up_to(h, usize::MAX)?;
+    if listing.odd > 0 {
+        return Err(invalid("a value's name isn't valid Unicode"));
+    }
+    Ok(listing.items)
+}
+
+/// The values of the key open as `h`, `most` at most, raw as [`query_value`] reads them, in the
+/// order Windows lists them (`NtEnumerateValueKey`).
+pub(super) fn values_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<NamedValue>> {
     use windows_sys::Wdk::System::Registry::{KeyValueFullInformation, NtEnumerateValueKey};
     use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
     const NO_MORE: i32 = 0x8000_001A_u32 as i32;
     const OVERFLOW: i32 = 0x8000_0005_u32 as i32;
     const TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
-    let mut out = Vec::new();
+    let mut out = Listing {
+        items: Vec::new(),
+        odd: 0,
+        cut: false,
+    };
     // KEY_VALUE_FULL_INFORMATION: TitleIndex, Type, DataOffset, DataLength, NameLength, Name;
     // the data at DataOffset.
     let mut buf = vec![0u64; 512];
@@ -1041,6 +1077,11 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             }
             _ => {}
         }
+        if i as usize >= most {
+            out.cut = true;
+            return Ok(out);
+        }
+        i += 1;
         let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
         let word = |at: usize| {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
@@ -1054,8 +1095,10 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             .iter()
             .map(|c| u16::from_le_bytes(*c))
             .collect();
-        let name = String::from_utf16(&units)
-            .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
+        let Ok(name) = String::from_utf16(&units) else {
+            out.odd += 1;
+            continue;
+        };
         // Without data the offset leads nowhere (Windows gives -1).
         let data = match n {
             0 => Vec::new(),
@@ -1064,11 +1107,10 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
                 .ok_or_else(|| invalid("a value's data was cut short"))?
                 .to_vec(),
         };
-        out.push(NamedValue {
+        out.items.push(NamedValue {
             name,
             value: RegValue { kind, data },
         });
-        i += 1;
     }
 }
 
@@ -1081,11 +1123,26 @@ pub(super) fn subkeys(key: &RegKey) -> SysResult<Vec<String>> {
     }
 }
 
-/// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), each in its case.
+/// The names of all subkeys of the key open as `h` ([`keys_up_to`]); one that isn't valid
+/// Unicode is [`ErrorKind::Invalid`].
 fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
+    let listing = keys_up_to(h, usize::MAX)?;
+    if listing.odd > 0 {
+        return Err(invalid("a key's name isn't valid Unicode"));
+    }
+    Ok(listing.items)
+}
+
+/// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), `most` at most, each in
+/// its case.
+pub(super) fn keys_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<String>> {
     use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
     use windows_sys::Win32::System::Registry::RegEnumKeyExW;
-    let mut out = Vec::new();
+    let mut out = Listing {
+        items: Vec::new(),
+        odd: 0,
+        cut: false,
+    };
     // A key's name has 255 characters at most.
     let mut name = [0u16; 512];
     for i in 0.. {
@@ -1104,10 +1161,14 @@ fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
             )
         };
         match r {
-            0 => out.push(
-                String::from_utf16(&name[..len as usize])
-                    .map_err(|_| invalid("a key's name isn't valid Unicode"))?,
-            ),
+            0 if i as usize >= most => {
+                out.cut = true;
+                break;
+            }
+            0 => match String::from_utf16(&name[..len as usize]) {
+                Ok(name) => out.items.push(name),
+                Err(_) => out.odd += 1,
+            },
             ERROR_NO_MORE_ITEMS => break,
             c => return Err(win_error(c, "a key's subkeys couldn't be listed")),
         }
@@ -1212,7 +1273,7 @@ fn stored_name(h: &RegKeyHandle, given: &str) -> String {
 /// relative to its key as itself (`REG_OPTION_OPEN_LINK`): its values raw, its SDDL, class and
 /// volatile flag. Anything that can't be read whole, and a link key met inside, make the whole
 /// export fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
-fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> {
+pub(super) fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> {
     use windows_sys::Win32::System::Registry::KEY_READ;
     let denied = |e: SysError| {
         let mut d = SysError::new(ErrorKind::AccessDenied, format!("{name}: {}", e.detail));
@@ -2479,7 +2540,7 @@ fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isiz
 
 /// A function of one of Windows' own libraries, loaded at run time from the system's own folder
 /// (by its full path, never searched for); none where this Windows doesn't have it.
-fn system_function(
+pub(super) fn system_function(
     library: &str,
     name: &std::ffi::CStr,
 ) -> Option<unsafe extern "system" fn() -> isize> {
@@ -2933,6 +2994,13 @@ const WRITING_DATA: Relative<'static> = Relative {
     ..LISTING
 };
 
+/// The same, with no other program able to write meanwhile: in use when one has it open for that.
+const WRITING_ALONE: Relative<'static> = Relative {
+    share: windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ
+        | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
+    ..WRITING_DATA
+};
+
 /// How a copy is made: a new file (never one that is there), written by this handle alone, with
 /// the security its folder passes on; held to be deleted again if the copy fails.
 const NEW_FILE: Relative<'static> = Relative {
@@ -3343,7 +3411,7 @@ impl System for Win32System {
         delete_key_tree(&h, view_flag(key.view))
     }
 
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, must_make: bool) -> SysResult<()> {
         let sd = tree
             .security
             .as_deref()
@@ -3356,6 +3424,10 @@ impl System for Win32System {
             sd: sd.as_ref(),
         };
         let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
+        if must_make && !made {
+            let why = "a key was made there since";
+            return Err(SysError::new(ErrorKind::AlreadyExists, why));
+        }
         let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
         import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
@@ -3408,19 +3480,11 @@ impl System for Win32System {
     }
 
     fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
         let parts = Parts::of(path)?;
         let Some(h) = open_present(&parts, false)? else {
             return Ok(None);
         };
-        let info = by_handle(&h)?;
-        let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-        let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-        Ok(Some(PathInfo {
-            dir,
-            size: if dir { 0 } else { size },
-            modified: time(info.ftLastWriteTime) as u64,
-        }))
+        Ok(Some(path_info_of(&by_handle(&h)?)))
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
@@ -3606,11 +3670,18 @@ impl System for Win32System {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()> {
         let parts = Parts::of(path)?;
-        let h = reach_file(&parts, &WRITING_DATA)?;
-        verify(&h, &parts, expected, true)?;
+        let h = match reach_file(&parts, &WRITING_ALONE) {
+            // A log its program has open: emptied under it.
+            Err(e) if e.kind == ErrorKind::InUse => reach_file(&parts, &WRITING_DATA)?,
+            h => h?,
+        };
+        let info = verify(&h, &parts, expected, true)?;
         plain_file(&h)?;
+        if path_info_of(&info) != *copied {
+            return Err(changed("written since its copy was made"));
+        }
         let file = std::fs::File::from(
             h.try_clone()
                 .map_err(|e| io_error(&e, "its handle couldn't be copied"))?,
@@ -3619,14 +3690,23 @@ impl System for Win32System {
             .map_err(|e| io_error(&e, "it couldn't be emptied"))
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
         let copy = reach_file(&from, &READING_DATA)?;
         plain_file(&copy)?;
         let kept = by_handle(&copy)?;
-        let h = reach_file(&to, &WRITING_DATA)?;
-        verify(&h, &to, expected, true)?;
+        let h = reach_file(&to, &WRITING_ALONE)?;
+        let now = verify(&h, &to, expected, true)?;
         plain_file(&h)?;
+        if empty && path_info_of(&now).size != 0 {
+            return Err(changed("written since it was emptied"));
+        }
         copy_content(&copy, &h)?;
         set_basic(
             &h,

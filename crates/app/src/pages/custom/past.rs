@@ -6,7 +6,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, PastState, words};
+use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, PastState, Whose, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
@@ -29,6 +29,7 @@ type Broken = ((f32, f32), Vec<Vec<String>>);
 /// The question before kept files are deleted for good, or put back over something.
 pub(super) struct Confirm {
     pub doing: Doing,
+    of: Whose,
     title: String,
     button: String,
     says: Vec<String>,
@@ -43,6 +44,7 @@ impl Confirm {
     fn new(doing: Doing, (title, button): (String, String), says: Vec<String>) -> Confirm {
         Confirm {
             doing,
+            of: Whose::Cleans,
             title,
             button,
             says,
@@ -52,20 +54,21 @@ impl Confirm {
         }
     }
 
-    /// For these of the earlier cleans; none if they keep nothing.
-    pub fn delete(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
+    /// For these of the earlier cleans or fixes; none if they keep nothing.
+    pub fn delete(of: Whose, past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
             .filter(|p| cleans.contains(&p.clean) && p.state.deletable())
             .collect();
         let all = sum(held.iter().copied(), words::deletable);
-        all.takes_room().then(|| {
-            Confirm::new(
+        all.takes_room().then(|| Confirm {
+            of,
+            ..Confirm::new(
                 Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
-                words::delete_question(all, held.len()),
+                of.delete_question(all, held.len()),
                 // Which ones: the list is dimmed under the question, or scrolled away.
                 held.iter()
-                    .map(|p| words::which(p))
+                    .map(|p| of.which(p))
                     .chain(words::deleting_says(all))
                     .collect(),
             )
@@ -86,7 +89,7 @@ impl Confirm {
     pub fn renewed(self, past: &[Past]) -> Option<Confirm> {
         match &self.doing {
             Doing::DeleteForGood(cleans) => {
-                let new = Confirm::delete(past, cleans)?;
+                let new = Confirm::delete(self.of, past, cleans)?;
                 Some(if new.title == self.title && new.says == self.says {
                     self
                 } else {
@@ -179,12 +182,23 @@ const COLS: [Col; 5] = [
     },
 ];
 
-struct PastRows<'a>(&'a [Past]);
+/// Fixes hold registry entries only.
+const FIX_COLS: [Col; 3] = [COLS[0], number("Entries"), COLS[4]];
+
+struct PastRows<'a>(&'a [Past], Whose);
 
 impl PastRows<'_> {
     /// Row `id` is the clean's own number.
     fn get(&self, id: usize) -> Option<&Past> {
         self.0.iter().find(|p| p.clean as usize == id)
+    }
+
+    /// Column `col` as [`COLS`] has it.
+    fn col(&self, col: usize) -> usize {
+        match self.1 {
+            Whose::Cleans => col,
+            Whose::Fixes => [0, 3, 4][col],
+        }
     }
 }
 
@@ -193,7 +207,7 @@ impl Rows for PastRows<'_> {
         let Some(p) = self.get(id) else {
             return String::new();
         };
-        match col {
+        match self.col(col) {
             0 => words::moment(p.at),
             1 => super::count_text(p.files),
             2 => super::size_text(p.bytes),
@@ -206,7 +220,7 @@ impl Rows for PastRows<'_> {
         let Some(p) = self.get(id) else {
             return SortKey::Missing;
         };
-        match col {
+        match self.col(col) {
             0 => {
                 let (m, d) = (p.at, p.at.day);
                 let days = (u64::from(m.year) * 12 + u64::from(d.month)) * 31 + u64::from(d.day);
@@ -224,7 +238,7 @@ impl Rows for PastRows<'_> {
         let Some(p) = self.get(id) else {
             return String::new();
         };
-        let c = |col| self.cell(id, col);
+        let state = words::state_of(p);
         let all = words::all_of(Held {
             files: p.files,
             registry: p.registry,
@@ -232,9 +246,9 @@ impl Rows for PastRows<'_> {
             ..Held::default()
         });
         if p.files == 0 {
-            return format!("{}, {all}, {}", c(0), c(4));
+            return format!("{}, {all}, {state}", words::moment(p.at));
         }
-        format!("{}, {all}, {}, {}", c(0), c(2), c(4))
+        format!("{}, {all}, {}, {state}", self.cell(id, 0), self.cell(id, 2))
     }
 
     /// Nothing can be done with it any more.
@@ -242,9 +256,6 @@ impl Rows for PastRows<'_> {
         self.get(id).is_none_or(|p| !p.state.deletable())
     }
 }
-
-/// While the list is asked for.
-pub(super) const READING: &str = "Reading the list of cleans...";
 
 /// What these have together of what `of` tells of each.
 fn sum<'a>(past: impl Iterator<Item = &'a Past>, of: fn(&Past) -> Held) -> Held {
@@ -268,7 +279,7 @@ pub(super) fn list(
     said: &[String],
     cut: &[CutFile],
     listed: &Listed,
-    deletes: bool,
+    (of, deletes): (Whose, bool),
     st: &mut table::State,
 ) -> Option<Act> {
     let (past, fresh): (&[Past], bool) = match listed {
@@ -276,7 +287,7 @@ pub(super) fn list(
         Listed::Old(all) => (all, false),
         Listed::Unread(_) => (&[], false),
     };
-    let mut n = say(ui, p, 0, said.first().map_or("Past cleans", |s| s), true);
+    let mut n = say(ui, p, 0, said.first().map_or(of.title(), |s| s), true);
     for line in said.iter().skip(1) {
         n = say(ui, p, n, line, false);
     }
@@ -292,14 +303,17 @@ pub(super) fn list(
     let ids: Vec<usize> = past.iter().map(|p| p.clean as usize).collect();
     let selected = st.list.sel.ids_in(&ids);
     let (picked, doomed) = (held(&selected), deletable(&selected));
-    let of = |some: &[u64], what| sum(past.iter().filter(|p| some.contains(&p.clean)), what);
-    let kept = of(&picked, words::held);
-    let (all, stuck) = (of(&doomed, words::deletable), of(&doomed, words::stuck));
+    let total = |some: &[u64], what| sum(past.iter().filter(|p| some.contains(&p.clean)), what);
+    let kept = total(&picked, words::held);
+    let (all, stuck) = (
+        total(&doomed, words::deletable),
+        total(&doomed, words::stuck),
+    );
     let any = |p: &Past| p.state.held() || (deletes && p.state.deletable());
     let note = if let Listed::Unread(why) = listed {
-        words::list_unread(why)
+        of.list_unread(why)
     } else if !fresh {
-        READING.into()
+        of.reading().into()
     } else if all.any() && deletes {
         let mut note = words::deleting_frees(all);
         if stuck.any() {
@@ -309,15 +323,9 @@ pub(super) fn list(
     } else if kept.any() {
         words::still_kept(kept)
     } else if past.iter().any(any) {
-        if deletes {
-            "Select a clean to undo it or to delete its files for good.".into()
-        } else {
-            "Select a clean to undo it.".into()
-        }
-    } else if deletes {
-        "No clean has anything that can be put back or deleted.".into()
+        of.select(deletes).into()
     } else {
-        "No clean has anything that can be put back.".into()
+        of.nothing(deletes).into()
     };
     n = say(ui, p, n, &note, false);
     let mut buttons = vec![
@@ -337,24 +345,30 @@ pub(super) fn list(
         buttons.push((clean::DELETE, act));
     }
     let act = clean::under(ui, p, n, &buttons);
-    let mut menu = vec![Command::ShowFiles, Command::Undo];
+    let mut menu = vec![of.show(), Command::Undo];
     menu.extend(deletes.then_some(Command::DeleteForGood));
     menu.push(Command::Copy);
     let shown = Shown {
         n,
         buttons: true,
-        id: "past-cleans",
-        label: "Past cleans",
-        cols: &COLS,
+        id: match of {
+            Whose::Cleans => "past-cleans",
+            Whose::Fixes => "past-fixes",
+        },
+        label: of.title(),
+        cols: match of {
+            Whose::Cleans => &COLS,
+            Whose::Fixes => &FIX_COLS,
+        },
         ids: &ids,
-        message: (fresh && ids.is_empty()).then_some("Nothing is kept of an earlier clean."),
+        message: (fresh && ids.is_empty()).then_some(of.none_yet()),
         menu: &menu,
     };
-    let rows = PastRows(past);
+    let rows = PastRows(past, of);
     let out = clean::table(ui, p, &shown, &rows, st);
     let files = |id: usize| Act::Files(Of::Clean(id as u64), rows.cell(id, 0));
     let asked = match out.command {
-        Some((Command::ShowFiles, ids)) => ids.first().map(|id| files(*id)),
+        Some((Command::ShowFiles | Command::ShowEntries, ids)) => ids.first().map(|id| files(*id)),
         Some((Command::Undo, ids)) => Some(held(&ids)).filter(|h| !h.is_empty()).map(Act::Undo),
         Some((Command::DeleteForGood, ids)) => Some(deletable(&ids))
             .filter(|h| !h.is_empty())

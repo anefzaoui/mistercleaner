@@ -47,6 +47,16 @@ pub trait Cleaner {
     fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>);
     /// Deletes the kept files of these cleans, and what an earlier deletion of them failed at.
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
+    /// Puts back these files of a clean, by their places in its list ([`News::Files`]). Only the
+    /// Registry section's fixes are undone one by one ([`Whose::one_by_one`]).
+    fn undo_some(&mut self, order: u64, clean: u64, which: Vec<usize>) {
+        tracing::error!(
+            order,
+            clean,
+            n = which.len(),
+            "this can't be undone one by one"
+        );
+    }
     /// Asks for the earlier cleans, the newest first. One that is undone or deleted as a whole isn't
     /// among them any more: the engine takes it out of its record, so what became of it is said by
     /// the answer to the order itself.
@@ -57,6 +67,22 @@ pub trait Cleaner {
     fn progress(&self) -> Option<Progress>;
     /// What came since the last call, and the number of the order it answers.
     fn news(&mut self) -> Option<(u64, News)>;
+}
+
+/// Whose earlier work the panel shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    /// Custom Clean's cleans.
+    #[default]
+    Cleans,
+    /// The Registry section's fixes (#20): registry entries only, and each can be undone alone.
+    Fixes,
+}
+
+impl Whose {
+    pub fn one_by_one(self) -> bool {
+        self == Whose::Fixes
+    }
 }
 
 /// What happens to the files.
@@ -333,7 +359,7 @@ pub struct Moment {
     pub day: Day,
     pub hour: u8,
     pub minute: u8,
-    /// Of the day, and of the year, it is now.
+    /// Whose the day, and of the year, it is now.
     pub today: bool,
     pub this_year: bool,
 }
@@ -353,6 +379,8 @@ pub struct PutBack {
     pub left_folders: Vec<(Kept, u64)>,
     /// The files that [`Kept::Cut`] counts.
     pub cut: Vec<CutFile>,
+    /// What stays kept, in words that name it, a line each: said instead of the counts.
+    pub notes: Vec<String>,
     /// Not begun, as the person stopped it: still kept, for a later undo.
     pub rest: Held,
 }
@@ -437,7 +465,9 @@ impl NotDeleted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub path: String,
-    /// It is a registry key: it has no size.
+    /// The registry value's name, when it is a value of the key at `path`.
+    pub value: Option<String>,
+    /// It is a registry key or value: it has no size.
     pub registry: bool,
     pub bytes: u64,
     pub fate: Fate,

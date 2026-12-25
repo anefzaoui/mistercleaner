@@ -868,12 +868,12 @@ fn ticks_that_are_no_list_cost_only_the_ticks() {
 fn a_page_that_isnt_built_yet_says_so() {
     let built = ["startup", "uninstall", "apps", "settings", "about"];
     let dir = tempfile::tempdir().unwrap();
-    let mut pages = vec!["health".to_owned(), "registry".to_owned()];
+    let mut pages = vec!["health".to_owned()];
     for s in [Section::Tools, Section::Debloat, Section::Options] {
         let unbuilt = s.pages().iter().filter(|p| !built.contains(&p.id));
         pages.extend(unbuilt.map(|p| format!("{}/{}", s.id(), p.id)));
     }
-    assert_eq!(pages.len(), 2 + 6 + 12 + 9);
+    assert_eq!(pages.len(), 1 + 6 + 12 + 9);
     for page in pages {
         let drawn = Window::open(dir.path(), (Some(&page), None)).drawn();
         assert!(drawn.contains(NOT_BUILT), "{page}: {drawn}");
@@ -906,28 +906,6 @@ fn health_checks_start_is_off() {
         panic!("one Start: {start:?}");
     };
     assert!(start.is_disabled());
-}
-
-/// Registry's two buttons start nothing yet: both are drawn off.
-#[test]
-fn the_registry_buttons_are_off() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut w = Window::open(dir.path(), (Some("registry"), None));
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(m::CLIENT_W, m::CLIENT_H));
-    let input = egui::RawInput {
-        screen_rect: Some(screen),
-        ..Default::default()
-    };
-    text::take_drawn();
-    w.ctx
-        .run_ui(input, |ui| w.app.window(ui))
-        .textures_delta
-        .clear();
-    let drawn = text::take_drawn();
-    for label in ["Scan for Issues", "Fix selected Issues..."] {
-        let button = drawn.iter().find(|d| d.text == label).expect(label);
-        assert_eq!(button.fg, crate::theme::get().action_off_text, "{label}");
-    }
 }
 
 /// About says which version this is, and where its source is.

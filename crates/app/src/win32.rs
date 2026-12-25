@@ -28,6 +28,8 @@ pub mod own;
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
+/// What the Registry section's scan asks Windows (#20), in a file of its own too.
+pub mod leftovers;
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
@@ -8100,7 +8102,7 @@ pub(crate) mod tests {
     /// Make the empty folder `dir`, as it is, a mount point (a junction) to `target`, as
     /// `FSCTL_SET_REPARSE_POINT` does for any program that may write to it: a link put on a
     /// folder someone else may hold.
-    fn mount_on(dir: &std::path::Path, target: &std::path::Path) {
+    pub(super) fn mount_on(dir: &std::path::Path, target: &std::path::Path) {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA};
         let target: Vec<u16> = target.as_os_str().encode_wide().collect();
@@ -8131,7 +8133,7 @@ pub(crate) mod tests {
     }
 
     /// Take the mount point off the folder `dir`, which stays as a plain folder.
-    fn unmount(dir: &std::path::Path) {
+    pub(super) fn unmount(dir: &std::path::Path) {
         use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA};
         let mut data = Vec::new();
         data.extend(0xA000_0003u32.to_le_bytes());

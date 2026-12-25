@@ -5,11 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue};
 
 use crate::text::{low, program_paths};
-use crate::{Listed, Pc, There, Unread};
+use crate::{Listed, Pc, There, Unread, real_key};
 
-/// A 64-bit Windows with nothing on it but its own folders.
+/// The made-up account's classes.
+const CLASSES: &str = "S-1-5-21-9-9-9-1001_Classes";
+
+/// A 64-bit Windows with nothing on it but its own folders. As on a real one,
+/// `HKCU\Software\Classes` is a link: what is put there is under `HKU\<SID>_Classes`, and nothing
+/// is read through the link.
+#[derive(Clone)]
 pub struct FakePc {
-    /// By the key's identity: its own name, and its values.
+    /// By the real key's identity: its own name, and its values.
     keys: BTreeMap<String, (RegKey, Vec<NamedValue>)>,
     here: BTreeSet<String>,
     unknown: Vec<String>,
@@ -18,6 +24,8 @@ pub struct FakePc {
     cut: Vec<String>,
     variables: Vec<(String, String)>,
     pub one_view: bool,
+    /// The account's settings go with it to other PCs.
+    pub roams: bool,
     /// Windows' own folder; none: it isn't known.
     pub windows: Option<String>,
 }
@@ -40,6 +48,7 @@ impl Default for FakePc {
                 .map(|(n, v)| (n.to_owned(), v.to_owned()))
                 .to_vec(),
             one_view: false,
+            roams: false,
             windows: Some(r"C:\Windows".to_owned()),
         };
         pc.put(r"C:\Windows\System32\rundll32.exe");
@@ -79,9 +88,14 @@ impl FakePc {
         self.at(path)
     }
 
+    /// The key that `key` is, also behind the link.
+    fn real(&self, key: &RegKey) -> RegKey {
+        real_key(self, key).expect("the account's classes are known")
+    }
+
     /// A key, with the keys above it.
     pub fn key(&mut self, key: &RegKey) {
-        let mut key = Some(key.clone());
+        let mut key = Some(self.real(key));
         while let Some(k) = key {
             key = k.parent();
             self.keys.entry(k.id()).or_insert((k, Vec::new()));
@@ -90,7 +104,8 @@ impl FakePc {
 
     pub fn value(&mut self, key: &RegKey, name: &str, value: RegValue) {
         self.key(key);
-        let (_, values) = self.keys.get_mut(&key.id()).expect("just made");
+        let real = self.real(key);
+        let (_, values) = self.keys.get_mut(&real.id()).expect("just made");
         values.retain(|v| v.name != name);
         values.push(NamedValue {
             name: name.to_owned(),
@@ -100,26 +115,35 @@ impl FakePc {
 
     /// Takes a key away with all under it.
     pub fn remove(&mut self, key: &RegKey) {
-        self.keys.retain(|_, (k, _)| !k.is_within(key));
+        let real = self.real(key);
+        self.keys.retain(|_, (k, _)| !k.is_within(&real));
+    }
+
+    /// Takes a value away.
+    pub fn remove_value(&mut self, key: &RegKey, name: &str) {
+        let real = self.real(key);
+        if let Some((_, values)) = self.keys.get_mut(&real.id()) {
+            values.retain(|v| v.name != name);
+        }
     }
 
     /// The key can't be read.
     pub fn cant_read(&mut self, key: &RegKey) {
-        self.unread.push(key.id());
+        self.unread.push(self.real(key).id());
     }
 
     /// One entry of the key has a name that isn't valid Unicode.
     pub fn odd_name(&mut self, key: &RegKey) {
-        self.odd.push(key.id());
+        self.odd.push(self.real(key).id());
     }
 
     /// The key has more entries than are read.
     pub fn too_many(&mut self, key: &RegKey) {
-        self.cut.push(key.id());
+        self.cut.push(self.real(key).id());
     }
 
     fn listed<T>(&self, key: &RegKey, items: Vec<T>) -> Result<Listed<T>, Unread> {
-        if self.unread.contains(&key.id()) {
+        if self.real(key) != *key || self.unread.contains(&key.id()) {
             return Err(Unread);
         }
         Ok(Listed {
@@ -163,6 +187,14 @@ impl Pc for FakePc {
             }
         }
         text
+    }
+
+    fn account_classes(&self) -> Result<RegKey, Unread> {
+        Ok(RegKey::new(RegRoot::Users, CLASSES))
+    }
+
+    fn roams(&self) -> bool {
+        self.roams
     }
 
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
@@ -212,7 +244,12 @@ impl Pc for FakePc {
     }
 
     fn program(&self, command: &str) -> There {
-        let paths = program_paths(command);
+        let mut paths = program_paths(command);
+        let exe = format!("{command}.exe");
+        if paths.is_empty() && !command.starts_with('"') {
+            // Without a known ending all of it can be the path, and `.exe` is tried too.
+            paths = vec![command, &exe];
+        }
         let mut answers = paths.iter().map(|path| self.started(command, path));
         let sure = answers.find(|there| *there != There::Missing);
         let none = if paths.is_empty() {

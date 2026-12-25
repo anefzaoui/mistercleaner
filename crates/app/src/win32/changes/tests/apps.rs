@@ -21,7 +21,7 @@ use super::super::Win32System;
 
 /// Never on a person's PC, whatever is asked: only where the machine itself says that it is a
 /// Hyper-V one.
-fn in_a_test_machine() {
+pub(super) fn in_a_test_machine() {
     let key = mcl_changes::RegKey::new(
         mcl_changes::RegRoot::LocalMachine,
         r"HARDWARE\DESCRIPTION\System\BIOS",

@@ -95,6 +95,14 @@ fn an_act_makes_only_what_is_on_its_own_list() {
     let entry = Change::DeleteKey {
         key: RegKey::new(RegRoot::CurrentUser, r"Software\Example"),
     };
+    let value = |root| Change::DeleteValue {
+        key: RegKey::new(root, r"Software\Example"),
+        name: "x".into(),
+    };
+    let (mine, everyones) = (value(RegRoot::CurrentUser), value(RegRoot::LocalMachine));
+    let all = Change::DeleteKey {
+        key: RegKey::new(RegRoot::CurrentUser, ""),
+    };
     let own = record(RegRoot::CurrentUser, "Run");
     for (act, change, may) in [
         (Act::SwitchStartup, &own, true),
@@ -104,8 +112,11 @@ fn an_act_makes_only_what_is_on_its_own_list() {
         (Act::FixRegistry, &app, false),
         (Act::RemoveApps, &own, false),
         (Act::RemoveApps, &entry, false),
-        // Until these acts bring their lists.
-        (Act::FixRegistry, &entry, false),
+        (Act::FixRegistry, &entry, true),
+        (Act::FixRegistry, &mine, true),
+        (Act::FixRegistry, &everyones, false),
+        (Act::FixRegistry, &all, false),
+        // Until this act brings its list.
         (Act::RemoveApps, &app, false),
     ] {
         assert_eq!(act.allows(change), may, "{act:?}: {change:?}");
@@ -166,7 +177,7 @@ fn an_act_neither_sees_nor_undoes_changes_of_others() {
     own.undo_change(ours, 1, UndoOptions::default()).unwrap();
     drop(own);
     let (other, _) = tried(Act::FixRegistry, dir.path(), system);
-    assert_eq!(other.batches().count(), 0, "it has no list yet");
+    assert_eq!(other.batches().count(), 0, "none is one of its own");
 }
 
 fn foreign2() -> Change {

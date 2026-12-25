@@ -13,7 +13,7 @@ are libraries:
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 | `crates/debloat` (`mcl-debloat`) | the Debloat section's data (#30, #143): the Store apps' groups, by package name (`data/store-apps.tsv`) and publisher, the search and the totals. Plain values only: the app reads Windows (`win32/apps.rs`) |
-| `crates/registry` (`mcl-registry`) | the Registry section's rules (#20): where each check looks, when an entry leads nowhere, and what speaks against ticking it (`proof.rs`: the one place that ticks, only with everything in the entry understood and surely gone). A PC is asked through its `Pc` trait, for reading only; a finding holds the entry as it was read and gives the change engine's `Change`. Safe Rust, a made-up PC for tests (feature `fake`). The app doesn't use it yet |
+| `crates/registry` (`mcl-registry`) | the Registry section's rules (#20): where each check looks, when an entry leads nowhere, and what speaks against ticking it (`proof.rs`: the one place that ticks, only with everything in the entry understood and surely gone). A PC is asked through its `Pc` trait, for reading only; a finding holds the entry as it was read and gives the change engine's `Change`; `backup.rs` writes findings as Windows' own `.reg` text. Safe Rust, a made-up PC for tests (feature `fake`). The app's Registry page uses it through `crates/app/src/registry/` |
 | `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), each fact in words for a screen reader (`speak.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
 
 ## The data folder
@@ -447,13 +447,32 @@ fails partway is recorded as partly undone: its holding item is kept, and the ne
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
-clean never ends a tweak's undo) older than a time whose changes are all settled, and by a batch
-that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
+clean never ends a tweak's undo) older than a time whose changes are all settled, by
+`Engine::purge_batch` for one batch the person names, and by a batch that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
 that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
 again over items still held.
+
+**Deleted for good** goes for registry values too. What a value held is only in the journal, so a
+purge marks it like a held file, and ends with a rewrite of the journal without that batch
+(`Engine::compact`). First the removal itself is put on the disk: Windows writes its registry some
+seconds late, and a power cut would bring back what nothing knows of any more. A removal that can't
+be written stays, with its undo. What "for good" doesn't reach:
+
+- the copies kept of a damaged journal (`journal.damaged-*`, `journal.cut-*`): they hold the old data
+  of values until the person deletes them;
+- a batch of which something is left (a held file another program has open, a change that isn't
+  settled): the journal keeps all its lines until the rest is purged, and the report says so
+  (`PurgeReport::still_told`). After a purge that a crash cut and the next start finished, the
+  caller rewrites the journal (`Recovery::found` has `Purged`);
+- the disk itself: a deleted file's content stays on it until Windows writes something there.
+
+Changes with nothing to delete (a service, a task, an app) are reported as kept, never passed over.
+The files of one set go whole or not at all: their lines reach the disk in one write, one of them
+that isn't settled keeps all, and when a cut leaves only the first lines, the next start deletes the
+rest too.
 
 A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
 system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
@@ -518,6 +537,17 @@ file id, volume and final path on that handle with what the engine checked, and 
 by handle), copies, empties or writes back through it. A swap between the check and the call is
 `ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
 their paths do or their file ids do (a short 8.3 name and the long one are one place).
+
+**Written by another program meanwhile.** A chunk is checked together and made one after another, and
+so is its undo, so each place is looked at again right before it is written. A registry value, a
+service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)
+and the batch goes on. A file to empty must have the size and write time its copy was made at, read
+from the handle that empties it. An undo that finds something new in its place leaves it
+(`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
+last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
+still be empty on a handle that lets no one else write. Two gaps stay, since Windows has no call
+for them: a registry value written between that last look and the write, and a line that a program adds
+to its own open log between the look and the emptying.
 
 **Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
 `System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
@@ -696,6 +726,8 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
+| `registry/` | the Registry section's work behind its page (#20): the scan on a thread of its own (progress, cancel), the issues with their ticks, `place.rs` whether something is at a path (behind a link to another drive, or on a disk mounted on a folder, nobody can tell), `save.rs` the list as a text file, written on a thread of its own, and the backup of a fix, `fix.rs` what the page orders of a fix and is told (`Fixer`), `fix/demo.rs` its stand-in on the made-up PC (debug and `dev` builds and tests), `fix/work.rs` the same over the change engine (built for tests only: nothing opens the engine yet; `win32/changes/tests/fix.rs` runs it on the real registry). The earlier fixes are shown by Custom Clean's panel (`pages/custom/clean.rs` and `past.rs`), which asks a `Cleaner` and takes its words and columns from `Of`: cleans or fixes, `demo.rs` a made-up PC. A debug or `dev` build scans only that one unless `MCL_REGISTRY_REAL=1` says otherwise, for a test machine; `MCL_REGISTRY_DEMO` shows the page's states |
+| `win32/leftovers.rs` | part of `win32.rs`'s module: what the Registry scan asks this PC, for reading only: keys and values as the change engine reads them (no link key is followed; `mcl-registry` asks for the account's classes by their real name), files as the Tools pages judge them, and whether the account's profile roams (userenv.dll's `GetProfileType`, looked up at run time) |
 | `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry today; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it. Whether this is one says `win32.rs`'s `in_a_virtual_machine`, from the maker and the model in the firmware's own table: the registry's copy of them is empty on Windows 7 there |
 | `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once |
 | `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |

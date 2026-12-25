@@ -166,7 +166,7 @@ fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
         let key = hklm_key(view);
         let tree = key.child("tree");
         sample_tree(&mut sys, &tree);
-        sys.reg_import_key(&tree.child("owned"), &owned_tree())
+        sys.reg_import_key(&tree.child("owned"), &owned_tree(), false)
             .unwrap();
         let before = sys.reg_export_key(&tree).unwrap().expect("exported");
         let owned = &before
@@ -185,7 +185,7 @@ fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
         assert!(owned[1].security.as_deref().unwrap().starts_with("O:SY"));
         sys.reg_delete_key(&tree).unwrap();
         assert_eq!(sys.reg_key(&tree).unwrap(), None);
-        sys.reg_import_key(&tree, &before).unwrap();
+        sys.reg_import_key(&tree, &before, false).unwrap();
         assert_eq!(
             sys.reg_export_key(&tree).unwrap().map(sorted),
             Some(sorted(before))
@@ -343,7 +343,7 @@ impl RealWorld {
         .unwrap();
         for key in &self.keys {
             sample_tree(&mut sys, &key.child("tree"));
-            sys.reg_import_key(&key.child("tree").child("owned"), &owned_tree())
+            sys.reg_import_key(&key.child("tree").child("owned"), &owned_tree(), false)
                 .unwrap();
             sys.reg_set_value(key, "gone", &value(11, &7u64.to_le_bytes()))
                 .unwrap();

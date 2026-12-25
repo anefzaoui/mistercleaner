@@ -3,7 +3,7 @@
 use mcl_changes::{Change, RegKey, RegValue, RegView};
 
 use crate::fake::{FakePc, hkcu, hklm};
-use crate::{Again, Check, Doubt, Finding, Report, again, scan};
+use crate::{Again, Check, Doubt, Finding, Pc, Report, Unread, again, real_key, scan};
 
 const GONE: &str = r"C:\Program Files\Gone\gone.exe";
 
@@ -327,7 +327,6 @@ fn a_program_started_at_sign_in_that_is_gone() {
             "there",
         ),
         ("gone.exe /x", "Windows would look for it"),
-        (r"C:\Gone\a b", "no telling where the program ends"),
         ("", "empty"),
     ] {
         assert_eq!(with_value(&run, "A", RegValue::sz(command)), [], "{why}");
@@ -335,6 +334,145 @@ fn a_program_started_at_sign_in_that_is_gone() {
     let once = hkcu(&current("RunOnce"));
     let value = RegValue::sz(GONE);
     assert_eq!(with_value(&once, "A", value), [], "RunOnce is never read");
+}
+
+/// Windows can start `sync.cmd` for `sync`, which isn't asked for.
+#[test]
+fn a_program_without_its_ending_isnt_ticked() {
+    for path in [r"C:\Tools\sync", r"C:\Tools\sync.v2", r"C:\Tools.exe\sync"] {
+        for written in [path.to_owned(), format!("\"{path}\"")] {
+            let run = with_value(&hkcu(&current("Run")), "A", RegValue::sz(&written));
+            assert_eq!(doubt(&run), Some(Doubt::NotUnderstood), "{written}");
+            let name = app_paths(hklm, &written);
+            assert_eq!(doubt(&name), Some(Doubt::NotUnderstood), "{written}");
+        }
+    }
+    for end in ["exe", "COM", "bat", "cmd", "scr", "pif", "lnk", "msc"] {
+        let path = format!(r"C:\Tools\sync.{end}");
+        let run = with_value(&hkcu(&current("Run")), "A", RegValue::sz(&path));
+        assert_eq!(doubt(&run), None, "{path}");
+        assert_eq!(doubt(&app_paths(hklm, &path)), None, "{path}");
+    }
+}
+
+/// Without quotes a program can end at every blank, and Windows tries more than `.exe` there.
+#[test]
+fn a_blank_can_be_the_end_of_a_program_without_its_ending() {
+    let command = r"C:\Tools\sync job.exe";
+    let doubts = |there: Option<String>, command: &str| {
+        let mut pc = FakePc::default();
+        there.iter().for_each(|file| pc.put(file));
+        pc.value(&hkcu(&current("Run")), "A", RegValue::sz(command));
+        let name = hklm(&current("App Paths")).child("a.exe");
+        pc.value(&name, "", RegValue::sz(command));
+        let doubts: Vec<_> = found(&pc).iter().map(|f| (f.check, f.doubt)).collect();
+        doubts
+    };
+    let both = |doubt| vec![(Check::AppPaths, doubt), (Check::Startup, doubt)];
+    for end in ["com", "bat", "cmd", "lnk", "pif"] {
+        let there = Some(format!(r"C:\Tools\sync.{end}"));
+        let unclear = both(Some(Doubt::NotUnderstood));
+        assert_eq!(doubts(there, command), unclear, "sync.{end}");
+    }
+    // A blank alone is no doubt.
+    for (there, command) in [
+        (None, command),
+        (Some(r"C:\Tools\other.cmd".to_owned()), command),
+        (None, r"C:\Program Files\Gone Away\gone.exe"),
+    ] {
+        assert_eq!(doubts(there, command), both(None), "{command}");
+    }
+    let run = with_value(
+        &hkcu(&current("Run")),
+        "A",
+        RegValue::sz(r"C:\Program Files\Gone\gone.exe /quiet"),
+    );
+    assert_eq!(doubt(&run), None, "arguments");
+}
+
+/// This program knows such a variable as it was at its start; Windows may have another by now.
+#[test]
+fn a_path_with_another_variable_isnt_ticked() {
+    let run = hkcu(&current("Run"));
+    let expand = |text: &str| RegValue {
+        kind: RegValue::EXPAND_SZ,
+        ..RegValue::sz(text)
+    };
+    for (path, why) in [
+        (r"%TOOLS%\a.exe", Some(Doubt::NotUnderstood)),
+        (r"%ProgramFiles%\%TOOL%\a.exe", Some(Doubt::NotUnderstood)),
+        (r"%ProgramFiles%\Gone\a.exe", None),
+        (r"%programdata%\Gone\a.exe", None),
+    ] {
+        let mut pc = FakePc::default();
+        pc.variable("TOOLS", r"C:\Old Tools");
+        pc.variable("TOOL", "Tool");
+        pc.variable("ProgramData", r"C:\ProgramData");
+        pc.value(&run, "A", expand(path));
+        assert_eq!(doubt(&found(&pc)), why, "{path}");
+    }
+}
+
+/// An entry that goes with the account to other PCs can lead to a program there. The kept names
+/// don't go with it, and everyone's entries are this PC's.
+#[test]
+fn with_a_roaming_profile_the_accounts_own_entries_arent_ticked() {
+    let cache = hkcu(r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache");
+    let mut pc = with_app();
+    let gone = RegValue::sz(GONE);
+    for root in [hkcu, hklm] {
+        pc.value(&root(&current("Run")), "Gone", gone.clone());
+        let name = root(&current("App Paths")).child("gone.exe");
+        pc.value(&name, "", gone.clone());
+    }
+    let mine = hkcu(&current("Uninstall")).child("Mine");
+    let folder = RegValue::sz(r"C:\Program Files\Gone");
+    pc.value(&mine, "DisplayName", RegValue::sz("Mine"));
+    pc.value(&mine, "UninstallString", gone.clone());
+    pc.value(&mine, "InstallLocation", folder);
+    pc.value(&cache, GONE, RegValue::sz("Gone"));
+    let findings = found(&pc);
+    assert_eq!(findings.len(), 7, "{findings:?}");
+    assert!(findings.iter().all(Finding::proven), "{findings:?}");
+
+    pc.roams = true;
+    let findings = found(&pc);
+    assert_eq!(findings.len(), 7);
+    for f in &findings {
+        let goes_along = !f.everyones() && f.check != Check::MuiCache;
+        let want = goes_along.then_some(Doubt::Roaming);
+        assert_eq!(f.doubt, want, "{f:?}");
+    }
+}
+
+/// `HKCU\Software\Classes` is a link on every Windows, and no link is followed: what is in it is
+/// read under its own name, and found, told and fixed under the one people know.
+#[test]
+fn the_accounts_classes_are_read_past_windows_own_link() {
+    let mut pc = FakePc::default();
+    let ext = hkcu(r"Software\Classes\.gone");
+    pc.value(&ext, "", RegValue::sz("Gone.File"));
+    assert_eq!(pc.tree(&ext), Err(Unread), "as Windows' link is refused");
+    assert_eq!(pc.key_exists(&hkcu(r"software\classes")), Err(Unread));
+
+    let findings = found(&pc);
+    assert_eq!(doubt(&findings), Some(Doubt::Harmless));
+    assert_eq!(findings[0].entry.key(), &ext);
+    assert_eq!(findings[0].change(), Change::DeleteKey { key: ext.clone() });
+    assert_eq!(again(&pc, &findings[0]), Again::Same);
+    pc.remove(&ext);
+    assert_eq!(again(&pc, &findings[0]), Again::Gone);
+
+    let classes = pc.account_classes().unwrap();
+    for (key, real) in [
+        (hkcu(r"Software\Classes"), classes.clone()),
+        (hkcu(r"SOFTWARE\classes\.a\b"), classes.child(r".a\b")),
+        (hkcu(r"Software\Classes2"), hkcu(r"Software\Classes2")),
+        (hkcu("Software"), hkcu("Software")),
+        (hklm(r"Software\Classes\.a"), hklm(r"Software\Classes\.a")),
+    ] {
+        assert_eq!(real_key(&pc, &key), Ok(real), "{key}");
+    }
 }
 
 #[test]
@@ -501,6 +639,17 @@ fn what_can_be_windows_own_isnt_ticked() {
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Common Files\System\wab32.exe",
         r"C:\Program Files\Common Files\Services\a.exe",
+        r"C:\Program Files\DVD Maker\DVDMaker.exe",
+        r"C:\Program Files\Hyper-V\a.exe",
+        r"C:\Program Files\MSBuild\a.exe",
+        r"C:\Program Files\Reference Assemblies\a.exe",
+        r"C:\Program Files\ModifiableWindowsApps\a.exe",
+        r"C:\Program Files\Uninstall Information\a.exe",
+        r"C:\Program Files\IIS\a.exe",
+        r"C:\Program Files\RUXIM\a.exe",
+        r"C:\Program Files\Common Files\Designer\a.exe",
+        r"C:\Program Files\Common Files\ODBC\a.exe",
+        r"C:\Program Files (x86)\Common Files\SpeechEngines\a.exe",
         r"C:\ProgramData\Microsoft\Windows Defender\a.exe",
         r"C:\Users\someone\AppData\Local\Microsoft\WindowsApps\a.exe",
         r"C:\Users\someone\AppData\Local\Packages\A\a.exe",
@@ -510,6 +659,7 @@ fn what_can_be_windows_own_isnt_ticked() {
     }
     for path in [
         r"C:\Program Files\Winner\a.exe",
+        r"C:\Program Files\IIS Tools\a.exe",
         r"C:\Program Files\Common Files\Gone\a.exe",
         r"C:\Users\someone\AppData\Local\Gone\a.exe",
     ] {
@@ -529,6 +679,53 @@ fn the_uninstallers_folder_in_both_places() {
     let old = ("InstallLocation", RegValue::sz(r"C:\Old"));
     let data = r"C:\Program Files\Gone\data.txt";
     assert_eq!(entry(&[uninstaller(), old], &[data]), []);
+}
+
+/// Setup may have run from Temp and written its own place down: that says nothing of the program's.
+#[test]
+fn an_uninstall_entry_that_names_only_temp_isnt_ticked() {
+    let temp = r"C:\Users\someone\AppData\Local\Temp\is-1";
+    // The account's: in everyone's entry %TEMP% says nothing.
+    let own = hkcu(&current("Uninstall")).child("Gone");
+    let elsewhere = r"C:\Program Files\Gone";
+    for (uninstaller, location, why) in [
+        (temp, temp, Some(Doubt::NoFolder)),
+        (r"%TEMP%\is-1", r"%ProgramFiles%\Tmp", Some(Doubt::NoFolder)),
+        (elsewhere, temp, Some(Doubt::NoFolder)),
+        (temp, elsewhere, None),
+        (elsewhere, r"C:\Program Files\Temperature", None),
+    ] {
+        let mut pc = FakePc::default();
+        pc.variable("TEMP", r"C:\Users\someone\AppData\Local\Temp");
+        pc.value(&own, "DisplayName", RegValue::sz("Gone"));
+        let expand = |text: &str| RegValue {
+            kind: RegValue::EXPAND_SZ,
+            ..RegValue::sz(text)
+        };
+        let command = format!("\"{uninstaller}\\unins000.exe\"");
+        pc.value(&own, "UninstallString", expand(&command));
+        pc.value(&own, "InstallLocation", expand(location));
+        assert_eq!(doubt(&found(&pc)), why, "{uninstaller} {location}");
+    }
+}
+
+/// The uninstaller's folder is asked for whatever the uninstaller's ending is, or without one.
+#[test]
+fn the_folder_of_an_uninstaller_with_any_ending() {
+    for uninstaller in [
+        r"C:\Apps\Tool\unins.vbs",
+        r"C:\Apps\Tool\unins",
+        r#""C:\Apps\Tool\unins" /S"#,
+        r"C:\Apps\Tool\unins.exe /S",
+    ] {
+        let values = || {
+            let old = ("InstallLocation", RegValue::sz(r"C:\Old"));
+            [("UninstallString", RegValue::sz(uninstaller)), old]
+        };
+        let tool = [r"C:\Apps\Tool\tool.exe"];
+        assert_eq!(entry(&values(), &tool), [], "{uninstaller}");
+        assert_eq!(entry(&values(), &[]).len(), 1, "{uninstaller}");
+    }
 }
 
 /// An installer keeps its uninstaller in a folder of its own, which says nothing about where the

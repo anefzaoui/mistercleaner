@@ -2,7 +2,7 @@
 
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue, RegView};
 
-use crate::proof::{Judge, Named, folders, only_path};
+use crate::proof::{Judge, Named, folders, is_temporary, only_path};
 use crate::text::{number, text, unquoted};
 use crate::{Check, Doubt, Entry, Finding, Listed, Pc, Progress, Report, Unread};
 
@@ -167,9 +167,13 @@ fn judge_key(
 type Found = (String, Option<Doubt>);
 
 fn judge<'a>(key: &RegKey, pc: &'a dyn Pc) -> Judge<'a> {
+    let everyones = key.root != RegRoot::CurrentUser;
+    // Windows keeps an account's classes on the PC (in its Local AppData), whatever roams.
+    let stays_here = key.is_within(&RegKey::new(RegRoot::CurrentUser, CLASSES));
     Judge {
         pc,
-        everyones: key.root != RegRoot::CurrentUser,
+        everyones,
+        roams: !everyones && !stays_here && pc.roams(),
     }
 }
 
@@ -188,14 +192,25 @@ fn shared_dll(name: &str, value: &RegValue, judge: &Judge) -> Option<Found> {
     Some((name.to_owned(), doubt))
 }
 
+/// The doubt about a program whose ending isn't written: Windows tries more than `.exe`.
+fn without_ending(named: &Named) -> Vec<Doubt> {
+    let ending = named.has_program_ending();
+    (!ending)
+        .then_some(Doubt::NotUnderstood)
+        .into_iter()
+        .collect()
+}
+
 /// A command line that Windows starts at each sign-in.
 fn startup(value: &RegValue, judge: &Judge) -> Option<Found> {
     let command = text(value)?;
     if !judge.starts_nothing(&command) {
         return None;
     }
+    let named = Named::data(value);
+    let more = without_ending(&named);
     // For `rundll32` the library is missing, and it is there itself.
-    let doubt = judge.decide(&[Named::data(value)], Some(Doubt::InUse), &[]);
+    let doubt = judge.decide(&[named], Some(Doubt::InUse), &more);
     Some((command, doubt.ok()?))
 }
 
@@ -263,20 +278,22 @@ fn application(key: &RegKey, tree: &RegTree, judge: &Judge) -> Option<Found> {
         return None;
     }
     let shown = text(value("DisplayName")?)?;
-    let uninstaller = text(value("UninstallString")?)?;
-    if !judge.starts_nothing(&uninstaller) {
+    let uninstaller = value("UninstallString")?;
+    if !judge.starts_nothing(&text(uninstaller)?) {
         return None;
     }
     let mut named: Vec<Named> = tree.values.iter().map(Named::value).collect();
-    let located = value("InstallLocation").is_some_and(|v| !Named::data(v).paths.is_empty());
-    let folders = folders(&uninstaller, judge.pc);
+    let location = value("InstallLocation").map_or_else(Vec::new, |v| Named::data(v).paths);
+    let located = !location.is_empty();
+    let folders = folders(&Named::data(uninstaller).paths, judge.pc);
     if !located && folders.as_ref().is_none_or(Vec::is_empty) {
         return None;
     }
     named.extend(folders.iter().flatten().map(|f| Named::path(f)));
     let mut more = Vec::new();
-    if !located {
-        // An installer may keep its uninstaller far from the program.
+    if location.iter().all(|path| is_temporary(path, judge.pc)) {
+        // An installer may keep its uninstaller far from the program, and one that ran from a
+        // temporary folder may have written that down.
         more.push(Doubt::NoFolder);
     }
     if !tree.subkeys.is_empty() {
@@ -309,7 +326,7 @@ fn app_path(tree: &RegTree, judge: &Judge) -> Option<Found> {
     if !asked.all(|p| judge.missing(p) && judge.missing(&format!("{p}.exe"))) {
         return None;
     }
-    let mut more = Vec::new();
+    let mut more = without_ending(&own);
     if only_path(path).is_none() {
         more.push(Doubt::NotUnderstood);
     }

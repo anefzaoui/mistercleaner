@@ -782,12 +782,14 @@ impl Cleaner for Demo {
         let temp = r"C:\Users\someone\AppData\Local\Temp";
         let file = |name: &str, bytes, fate| File {
             path: format!(r"{temp}\clean-{clean}\{name}"),
+            value: None,
             registry: false,
             bytes,
             fate,
         };
         let key = |name: &str| File {
             path: format!(r"HKEY_CURRENT_USER\Software\Example\{name}"),
+            value: None,
             registry: true,
             bytes: 0,
             fate: went,

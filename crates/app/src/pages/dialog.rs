@@ -87,6 +87,10 @@ pub trait Words {
     fn start(&self) -> Option<Id> {
         None
     }
+    /// The other button's name; "Close" where nothing is left to be cancelled.
+    fn cancel(&self) -> &'static str {
+        "Cancel"
+    }
 }
 
 /// Paragraphs, one under the other.
@@ -408,7 +412,14 @@ fn body(
         )
     };
     let go = press(ui, place(0.0), d.id.with("do"), d.button, true, d.on);
-    let cancel = press(ui, place(1.0), d.id.with("cancel"), "Cancel", false, true);
+    let cancel = press(
+        ui,
+        place(1.0),
+        d.id.with("cancel"),
+        words.cancel(),
+        false,
+        true,
+    );
     let cross = close(ui, strip, d.id.with("close"));
     // The keys and a screen reader press what they are on, which is said first; a click only what is
     // under it.

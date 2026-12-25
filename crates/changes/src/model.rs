@@ -555,6 +555,8 @@ pub enum BatchKind {
     Clean,
     Tweak,
     Uninstall,
+    /// Entries the Registry page repaired: their undo stays until the person deletes it.
+    Registry,
     /// Not said.
     #[default]
     Other,

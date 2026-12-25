@@ -834,6 +834,18 @@ impl FakeSystem {
         });
     }
 
+    /// The next writing back puts a part of the content into the file, then fails: another program
+    /// locked the rest of it.
+    pub fn fail_write_back_partway(&self) {
+        self.state.borrow_mut().failures.push(Failure {
+            op: Op::WriteBack,
+            after: 0,
+            error: SysError::new(ErrorKind::InUse, "a part of it is locked").with_code(33),
+            partway: true,
+            crash: false,
+        });
+    }
+
     /// After `n` more mutating calls take effect, the next one panics after taking effect: the
     /// process "dies" between a change and its journal record.
     pub fn crash_after(&self, n: usize) {
@@ -1233,7 +1245,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()> {
         if let Err(f) = self.check(Op::ImportKey) {
             if f.partway {
                 self.ensure_key(key);
@@ -1242,6 +1254,9 @@ impl System for FakeSystem {
                 }
             }
             return Err(f.error);
+        }
+        if new && self.key_exists(key) {
+            return Err(SysError::new(ErrorKind::AlreadyExists, "the key is there"));
         }
         /// Each key opened (or made) as the contract says: a link key on its way is refused.
         fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) -> SysResult<()> {
@@ -1457,9 +1472,12 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()> {
         self.check(Op::Truncate).map_err(|f| f.error)?;
         verify(self, path, expected, true)?;
+        if self.path_info(path)?.as_ref() != Some(copied) {
+            return Err(SysError::new(ErrorKind::Changed, "written since its copy"));
+        }
         let key = self.key(path);
         {
             let mut st = self.state.borrow_mut();
@@ -1480,9 +1498,23 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
-        self.check(Op::WriteBack).map_err(|f| f.error)?;
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
+        if let Err(f) = self.check(Op::WriteBack) {
+            if f.partway {
+                self.touch(to, 1);
+            }
+            return Err(f.error);
+        }
         verify(self, to, expected, true)?;
+        if empty && self.path_info(to)?.is_none_or(|i| i.size != 0) {
+            return Err(SysError::new(ErrorKind::Changed, "written since"));
+        }
         let (f, t) = (self.key(from), self.key(to));
         {
             let mut st = self.state.borrow_mut();
