@@ -295,7 +295,8 @@ mod tests {
             ..package()
         };
         assert_eq!(info(gone.clone(), false).back, Back::Nowhere);
-        assert_eq!(info(gone, true).back, Back::Here);
+        // Also when Windows keeps its files: that they bring it back isn't shown yet.
+        assert_eq!(info(gone, true).back, Back::Nowhere);
         let i = info(package(), false);
         assert_eq!(i.name, "Some App");
         assert_eq!(i.version, "1.2.3.0");

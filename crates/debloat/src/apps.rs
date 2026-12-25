@@ -874,6 +874,27 @@ mod tests {
         }
         assert!(there("Microsoft.Paint", STORE, true));
         assert!(!there("Microsoft.Paint", STORE, false));
+        // Not offered there any more when we looked, whatever Microsoft says of them.
+        for name in [
+            "Microsoft.549981C3F5F10",
+            "Microsoft.BingSports",
+            "Microsoft.Getstarted",
+            "Microsoft.HEVCVideoExtension",
+            "Microsoft.NetworkSpeedTest",
+            "Microsoft.Office.OneNote",
+            "Microsoft.Office.Sway",
+            "Microsoft.OneConnect",
+            "Microsoft.People",
+            "Microsoft.Whiteboard",
+            "Microsoft.XboxApp",
+            "Microsoft.XboxGameOverlay",
+        ] {
+            assert!(!there(name, STORE, true), "{name}");
+        }
+        assert!(!there("Microsoft.SkypeApp", "kzf8qxf38zg5c", true));
+        assert!(there("Microsoft.SkypeApp", "abc", true));
+        // The HEVC extension that is sold there, one letter longer.
+        assert!(there("Microsoft.HEVCVideoExtensions", STORE, true));
     }
 
     #[test]

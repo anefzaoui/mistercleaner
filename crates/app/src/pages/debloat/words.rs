@@ -414,6 +414,17 @@ mod tests {
         assert!(removal_failed(&Failure::InUse).starts_with("No app was removed."));
     }
 
+    /// Where an app that wasn't ticked is now isn't known: only that this copy didn't come from the
+    /// Store, or that the Store no longer has it.
+    #[test]
+    fn an_app_from_elsewhere_isnt_said_to_be_missing_in_the_store() {
+        for n in [1, 2] {
+            let said = not_ticked(n);
+            assert!(!said.contains("in the Microsoft Store"), "{said}");
+            assert!(said.contains("may not come back"), "{said}");
+        }
+    }
+
     #[test]
     fn a_try_is_said_as_one() {
         assert!(comes_back(Back::Store).contains("can try"));
