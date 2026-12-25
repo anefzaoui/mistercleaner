@@ -281,6 +281,9 @@ impl App {
     }
 }
 
+/// How long the closing window waits for a change at work.
+pub const OWN_CHANGES_AT_THE_END: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.apply_theme(ui.ctx(), frame);
@@ -297,7 +300,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.prefs.finish();
         // A change at work is finished or stopped cleanly; what is cut is settled at the next start.
-        crate::own_changes::finish(std::time::Duration::from_secs(5));
+        crate::own_changes::finish(OWN_CHANGES_AT_THE_END);
     }
 }
 

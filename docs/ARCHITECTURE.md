@@ -183,14 +183,16 @@ first step out, for comparison, `update` starts as an administrator's copy witho
 and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
 
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
-again for 10 s: a starting copy takes its command once it listens, and an ending one, which
-answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
-the app again at once still leaves one copy. A launch still turned away after 10 s (a copy that
-holds the lock but doesn't take commands) ends, and says why in `logs\launch.log` in the data
-folder (`mcl.log` is the running copy's alone). A lock nobody can take (no data folder, a file in
-its place, an access rule) is not waited for: the copy runs on its own and its log says why. The
-launch passes its right to the foreground on only once the running copy has taken its command,
-to that copy; the window tries to come forward for a second, then flashes its taskbar button.
+again for 35 s, longer than the slowest end: a starting copy takes its command once it listens, and
+an ending one, which answers `gone` once its window has closed, leaves it the lock, so closing the
+window and starting the app again at once still leaves one copy. A launch still turned away after
+that (a copy that holds the lock but doesn't take commands) ends, and says why in `logs\launch.log`
+in the data folder (`mcl.log` is the running copy's alone). The settings are read only with the lock
+held, so a new start never reads them while the last copy still saves. A lock nobody can take (no
+data folder, a file in its place, an access rule) is not waited for: the copy runs on its own and
+its log says why. The launch passes its right to the foreground on only once the running copy has
+taken its command, to that copy; the window tries to come forward for a second, then flashes its
+taskbar button.
 
 When the window closes, the channel's gate closes first, under the lock it hands commands over
 under, and what came before it is taken: a command is either taken by the window, which then
@@ -828,7 +830,7 @@ The app's own files:
 | `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
 | `metrics.rs` | every measured size and position of the window's frame |
 | `fit.rs` | a small screen: the window put inside its free space, and how much smaller the pages are drawn where they wouldn't fit |
-| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
+| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes (the closing window waits 5 s at most and a save that fails then is tried once more; what isn't done is waited for up to 8 s more once the window is gone, and the log says when the change is lost), and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |

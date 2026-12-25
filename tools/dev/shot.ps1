@@ -90,8 +90,8 @@ try {
   $log = Join-Path $folder "logs\mcl.log"
   if ($KeepLog -and (Test-Path $log)) { Copy-Item -LiteralPath $log -Destination "$Out.log" }
   # The copy's crash monitor keeps the crashes and logs folders open until it ends, just after the
-  # copy: wait for it (10 s at most), then remove the data folder. Still held then: that's an error.
-  for ($i = 0; $own -and $i -lt 40 -and (Test-Path -LiteralPath $folder); $i++) {
+  # copy: wait for it (35 s at most, as a new start waits for the last copy), then remove the data folder. Still held then: that's an error.
+  for ($i = 0; $own -and $i -lt 140 -and (Test-Path -LiteralPath $folder); $i++) {
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $folder) { Start-Sleep -Milliseconds 250 }
   }
