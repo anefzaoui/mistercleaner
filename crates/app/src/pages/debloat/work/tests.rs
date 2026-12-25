@@ -453,6 +453,61 @@ fn an_app_the_person_installed_meanwhile_isnt_said_to_be_put_back() {
     assert_eq!(by.put_back(at), Err(NotBack::There));
 }
 
+/// Put back, and gone again: it can be put back while a way back exists now, and only when Windows
+/// can say that it isn't there.
+#[test]
+fn an_app_gone_again_is_put_back_only_where_there_is_a_way_now() {
+    for (back, name) in [
+        (Back::Here, "App.One"),
+        (Back::Store, "App.One"),
+        // Out of the Store, as is known today.
+        (Back::Store, "Microsoft.MSPaint"),
+    ] {
+        let env = Env::new();
+        let app = env.install(name, back);
+        let kept = info(&app, back);
+        env.fake.keep_app(&package(&app), kept.clone());
+        let mut by = env.by();
+        let asked = by.ask(std::slice::from_ref(&app)).expect("asked");
+        let fates = by.remove(&asked).expect("a removal");
+        let [Fate::Removed(at)] = fates[..] else {
+            panic!("{fates:?}");
+        };
+        let today = |by: &mut dyn Remover| by.look().expect("the journal")[0].today;
+        if name != "App.One" {
+            assert_eq!(today(&mut by), Today::Gone(Some(Back::Nowhere)));
+            continue;
+        }
+        by.put_back(at).expect("put back");
+        assert_eq!(today(&mut by), Today::There);
+        assert_eq!(by.put_back(at), Err(NotBack::There));
+
+        env.fake.take_package(&package(&app));
+        assert_eq!(states(&mut by), [PastState::Returned]);
+        assert_eq!(today(&mut by), Today::Gone(Some(back)));
+        env.fake.hide_apps(true);
+        assert_eq!(today(&mut by), Today::Unread);
+        assert!(matches!(by.put_back(at), Err(NotBack::Other(_))));
+        env.fake.hide_apps(false);
+
+        // Windows doesn't have the files any more.
+        env.fake.forget_app(&family(&app));
+        let left = (back == Back::Store).then_some(Back::Store);
+        assert_eq!(today(&mut by), Today::Gone(left));
+        assert_eq!(by.put_back(at), Err(NotBack::Failed));
+        if back == Back::Here {
+            // Known before it is tried: the journal gets no line for it.
+            assert_eq!(states(&mut by), [PastState::Returned]);
+        }
+        assert!(!env.has(&app));
+
+        env.fake.keep_app(&package(&app), kept);
+        by.put_back(at).expect("put back again");
+        assert!(env.has(&app));
+        assert_eq!(states(&mut by), [PastState::Returned]);
+    }
+}
+
 #[test]
 fn an_order_that_breaks_is_told_and_the_next_can_start() {
     let ctx = egui::Context::default();

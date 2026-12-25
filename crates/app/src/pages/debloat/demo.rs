@@ -21,7 +21,7 @@ use mcl_debloat::apps::{
 use super::read::{ReadList, Source};
 use super::removing::{Removing, Way};
 use super::work::{
-    Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, family,
+    Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, Today, family,
 };
 
 fn var(name: &str) -> Option<String> {
@@ -147,6 +147,10 @@ fn made<T>(f: impl FnOnce(&mut Made) -> T) -> T {
                 work: None,
             },
             state,
+            today: match state {
+                PastState::Removed => Today::Gone(Some(back)),
+                _ => Today::There,
+            },
             cut: false,
         }
     };
@@ -229,6 +233,10 @@ impl Remover for MadeUp {
                         work: None,
                     },
                     state,
+                    today: match state {
+                        PastState::Removed => Today::Gone(Some(back(app))),
+                        _ => Today::There,
+                    },
                     cut: false,
                 },
             );
@@ -251,7 +259,7 @@ impl Remover for MadeUp {
             let past = m.past.iter_mut().find(|p| p.at == at);
             let past = past.filter(|p| p.info.back == Back::Here);
             let past = past.ok_or(NotBack::Failed)?;
-            past.state = PastState::Returned;
+            (past.state, past.today) = (PastState::Returned, Today::There);
             let there = past.info.family.clone().unwrap_or_default();
             m.gone.retain(|f| *f != there);
             Ok(())

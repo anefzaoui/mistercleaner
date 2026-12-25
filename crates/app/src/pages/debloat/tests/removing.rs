@@ -7,7 +7,7 @@ use mcl_changes::{Back, PackageInfo};
 use mcl_debloat::apps::{Additions, Linux, Place, Program, Signed};
 
 use super::super::work::{
-    Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, family,
+    Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, Today, family,
 };
 use super::*;
 
@@ -79,6 +79,10 @@ fn past(at: At, app: &App, state: PastState) -> Past {
             work: None,
         },
         state,
+        today: match state {
+            PastState::Removed | PastState::Gone => Today::Gone(Some(Back::Store)),
+            _ => Today::There,
+        },
         cut: false,
     }
 }
@@ -580,6 +584,82 @@ fn an_app_that_is_there_again_is_said_so_and_a_strange_name_opens_nothing() {
     assert!(gone.entry(FIRST).unwrap().store_page().is_some());
     old.info.family = Some("App&x=1 https://example.com/".into());
     assert_eq!(list(&old, false).entry(FIRST).unwrap().store_page(), None);
+}
+
+/// The journal keeps "put back" and "not removed": when Windows says that the app isn't there, the row
+/// says that it is gone, whoever removed it, with the way back there is now.
+#[test]
+fn what_the_journal_has_as_there_is_said_to_be_gone_when_it_is() {
+    use super::super::removed::{FIRST, List, What};
+    let apps = Apps::new(packages());
+    let app = &apps.apps[0];
+    let row = |state, today, there: bool| {
+        let old = Past {
+            today,
+            ..past((1, 1), app, state)
+        };
+        let none = |_: &Past| Known::default();
+        let list = List::new(&[], &[old], &|_| there, &|_| String::new(), &none);
+        let shown = list.cell(FIRST, 2);
+        (list.entry(FIRST).unwrap().clone(), shown)
+    };
+    let gone = Today::Gone;
+    for state in [PastState::Returned, PastState::Stayed] {
+        let what = match state {
+            PastState::Returned => What::GoneAgain,
+            _ => What::Gone,
+        };
+        for (back, can) in [
+            (Some(Back::Here), true),
+            (Some(Back::Store), true),
+            (Some(Back::Nowhere), false),
+            (None, false),
+        ] {
+            let (e, shown) = row(state, gone(back), false);
+            assert_eq!((&e.what, e.can_return()), (&what, can), "{back:?}");
+            assert!(shown.contains("gone"), "{shown}");
+            let said = e.sentence();
+            assert!(said.contains("is gone") && said.contains("whoever removed it"));
+            // Whether or not there is a way back, what can be done is said.
+            let next = ["try to put it back", "installer", "Microsoft Store"];
+            assert!(next.iter().any(|n| said.contains(n)), "{said}");
+        }
+        let (e, _) = row(state, gone(None), false);
+        assert!(
+            e.sentence()
+                .contains("Windows doesn't say that it still has its files")
+        );
+        // The page's own list is newer: it has it.
+        let (e, _) = row(state, gone(Some(Back::Here)), true);
+        assert!(!e.can_return() && !e.sentence().contains("is gone"));
+    }
+}
+
+/// An app Windows can't be asked about isn't called gone, nor can it be put back.
+#[test]
+fn an_app_that_cant_be_looked_at_isnt_called_gone() {
+    use super::super::removed::{FIRST, List};
+    let apps = Apps::new(packages());
+    let app = &apps.apps[0];
+    for state in [
+        PastState::Removed,
+        PastState::Gone,
+        PastState::Stayed,
+        PastState::Returned,
+    ] {
+        let old = Past {
+            today: Today::Unread,
+            ..past((1, 1), app, state)
+        };
+        let none = |_: &Past| Known::default();
+        let list = List::new(&[], &[old], &|_| false, &|_| String::new(), &none);
+        let e = list.entry(FIRST).unwrap();
+        let said = e.sentence();
+        assert!(said.contains("couldn't look"), "{said}");
+        assert!(!said.contains("is gone"), "{said}");
+        assert!(!list.cell(FIRST, 2).contains("Is gone"));
+        assert!(!e.can_return() && e.store_page().is_none());
+    }
 }
 
 /// Only an app's last removal can be taken back, and only what the Store may have is said of it.

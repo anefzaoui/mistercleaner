@@ -18,7 +18,7 @@ use mcl_changes::{
     Action, Back, BatchKind, Change, End, ErrorKind, Exclusions, Left, PackageId, PackageInfo,
     PackageKind, Refusal, RunProgress, State, Status, System, UndoError, UndoOptions,
 };
-use mcl_debloat::apps::App;
+use mcl_debloat::apps::{App, left_store};
 
 pub use crate::own_changes::Closed;
 use crate::own_changes::door::{self, Act, Own, Refused};
@@ -134,8 +134,21 @@ pub struct Past {
     pub full_name: String,
     pub info: PackageInfo,
     pub state: PastState,
+    /// What Windows says of it now: the journal keeps what was, whatever became of the app since.
+    pub today: Today,
     /// Mister Cleaner ended in the middle of that removal of apps.
     pub cut: bool,
+}
+
+/// Whether this account has an app of the journal now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Today {
+    There,
+    /// It isn't there, with the way back there is now; none when it was in the files Windows kept, and
+    /// Windows doesn't say that it still has them.
+    Gone(Option<Back>),
+    /// Windows couldn't be asked: nothing is said of it.
+    Unread,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,6 +287,26 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> ByEngine
     }
 }
 
+/// The way back an app has now that isn't there: judged as before its removal, from what is known today.
+fn way_back(sys: &impl System, info: &PackageInfo) -> Option<Back> {
+    let family = info.family.as_deref().unwrap_or_default();
+    let (name, by) = family.rsplit_once('_').unwrap_or_default();
+    match info.back {
+        _ if left_store(name, by).is_some() => Some(Back::Nowhere),
+        Back::Here => matches!(sys.app_kept(family), Ok(true)).then_some(Back::Here),
+        back => Some(back),
+    }
+}
+
+/// What Windows says now of an app of the journal.
+fn today(sys: &impl System, info: &PackageInfo) -> Today {
+    match info.family.as_deref().map(|f| sys.has_app(f)) {
+        Some(Ok(true)) => Today::There,
+        Some(Ok(false)) => Today::Gone(way_back(sys, info)),
+        Some(Err(_)) | None => Today::Unread,
+    }
+}
+
 fn package(app: &App) -> PackageId {
     PackageId {
         kind: PackageKind::Store,
@@ -298,6 +331,7 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover 
             Err(e) => return Err(Failure::Other(e.to_string())),
         }
         let engine = self.open()?;
+        let sys = (self.system)();
         let mut all: Vec<Past> = Vec::new();
         for batch in engine.batches() {
             for step in batch.steps.values() {
@@ -326,6 +360,7 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover 
                         full_name: package.id.clone(),
                         info: info.clone(),
                         state,
+                        today: today(&sys, info),
                         cut: batch.end == Some(End::Interrupted),
                     });
                 }

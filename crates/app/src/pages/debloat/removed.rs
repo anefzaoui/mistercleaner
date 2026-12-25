@@ -40,6 +40,8 @@ pub enum What {
     MaybeBack,
     /// It was removed, and is there again.
     Again,
+    /// It was put back, and is gone again, whoever removed it.
+    GoneAgain,
     Stays(Stay),
 }
 
@@ -74,6 +76,7 @@ impl Entry {
             What::Returned => "Put back",
             What::MaybeBack => "Maybe put back",
             What::Again => "Installed again",
+            What::GoneAgain => "Gone again",
             What::Stays(why) => words::stays_short(why),
         }
     }
@@ -119,6 +122,7 @@ impl Entry {
                  yet. Open this list again to look once more."
             ),
             What::Again => format!("{name} was removed, and is installed again."),
+            What::GoneAgain => gone("was put back, and is gone again, whoever removed it"),
             What::Stays(why) => format!("{name}: {}", words::stays(why)),
         }
     }
