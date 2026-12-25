@@ -198,3 +198,19 @@ fn a_black_glyph_does_not_vanish_in_the_dark_look() {
     let shown = corner_and_middle(&app.shown(true));
     assert_eq!(shown, (solid(ACCENT), solid(BLACK)));
 }
+
+#[test]
+fn a_nearly_white_glyph_counts_as_white() {
+    // A soft edge, a light grey, and the few dark pixels a drawing tool leaves.
+    let app = App::new("#0063B1").picture(UNPLATED, |x, y| match (x, y) {
+        (8, 8) => Rgba([90, 90, 90, 255]),
+        (8..24, 8..24) => Rgba([232, 232, 232, 255]),
+        (7..25, 7..25) => Rgba([255, 255, 255, 90]),
+        _ => Rgba([0; 4]),
+    });
+    let p = app.shown(false);
+    assert_eq!(at(&p, 0, 0), solid(BLUE));
+    // The soft edge lies over the plate, and lets nothing through.
+    let [r, g, b, a] = at(&p, 7, 16);
+    assert!(r > 80 && g > 140 && b > 190 && a == 255, "{r} {g} {b} {a}");
+}
