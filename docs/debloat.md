@@ -62,6 +62,9 @@ there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
   is only its entry in Windows. So is every other package whose program is installed elsewhere (its
   manifest says so, or none of the programs it starts is in its folder), and one of which that can't be
   read: the program would stay, and be said to be removed.
+- Another page at work (Startup, also while its question is open) is waited for, and the page says so.
+  Once it is done, this page goes on by itself. After the yes, and for **Put back**, it waits ten seconds
+  at most, then says that nothing was done; the ticks stay.
 - One question before every removal. What is lost stands first, then each app by its name: what the
   person may lose with it, and whether it can come back. An app has its own box there, not ticked,
   when it may hold work that is nowhere else (a game's progress too), or work that an account keeps only
