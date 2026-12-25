@@ -3,7 +3,6 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -574,7 +573,7 @@ fn unknown_keys_survive_a_save() {
 struct Faulty {
     fail_sync: bool,
     /// How many flushes fail before the disk works (again).
-    fail_syncs: AtomicU32,
+    fail_syncs: Mutex<u32>,
     /// Where a failing flush leaves a folder.
     in_the_way: Option<PathBuf>,
     die_at_rename: bool,
@@ -601,8 +600,10 @@ impl craft_atomic::AtomicFs for Faulty {
             std::fs::create_dir(p)?;
             std::fs::write(p.join("x"), b"x")?;
         }
-        let left = |n: u32| n.checked_sub(1);
-        let one = self.fail_syncs.fetch_update(SeqCst, SeqCst, left).is_ok();
+        let mut left = self.fail_syncs.lock().unwrap();
+        let one = *left > 0;
+        *left = left.saturating_sub(1);
+        drop(left);
         if self.fail_sync || one {
             return Err(io::Error::other("the disk went away"));
         }
@@ -673,7 +674,7 @@ fn a_save_that_fails_as_the_store_goes_is_tried_again() {
     let dir = tempfile::tempdir().unwrap();
     save_n(dir.path(), 1);
     let once = Faulty {
-        fail_syncs: AtomicU32::new(1),
+        fail_syncs: Mutex::new(1),
         ..Faulty::default()
     };
     let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(once));
@@ -690,7 +691,7 @@ fn a_save_that_keeps_failing_as_the_store_goes_is_told() {
     let dir = tempfile::tempdir().unwrap();
     save_n(dir.path(), 1);
     let twice = Faulty {
-        fail_syncs: AtomicU32::new(2),
+        fail_syncs: Mutex::new(2),
         ..Faulty::default()
     };
     let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(twice));
