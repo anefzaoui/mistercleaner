@@ -104,3 +104,13 @@ fn a_tile_colour_can_be_a_name() {
         assert_eq!(shown, (solid(colour), solid(WHITE)), "{name}");
     }
 }
+
+#[test]
+fn a_white_glyph_of_a_transparent_tile_stands_on_the_accent_colour() {
+    // A colour that isn't one counts as none.
+    for tile in ["transparent", "Transparent", "", "#12", "no colour"] {
+        let app = App::new(tile).glyph(UNPLATED, WHITE);
+        let shown = corner_and_middle(&app.shown(false));
+        assert_eq!(shown, (solid(ACCENT), solid(WHITE)), "{tile:?}");
+    }
+}
