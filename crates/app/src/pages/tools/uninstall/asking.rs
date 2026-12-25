@@ -341,16 +341,16 @@ impl Asking {
             _ if which.starts_with("ask") => {
                 let program = match which {
                     "ask-hostile" => demo::hostile(p),
+                    "ask-most" => Program {
+                        whose: Some("for everyone on this computer"),
+                        ..p.clone()
+                    },
                     _ => p.clone(),
                 };
                 self.at = At::Asking(Asked::new(Question { program, start }));
-                if which == "ask-left" {
-                    self.going = vec![Going::made_up(
-                        "Example Writer",
-                        None,
-                        Some(News::Open),
-                        true,
-                    )];
+                if matches!(which, "ask-left" | "ask-most") {
+                    let left = |name| Going::made_up(name, None, Some(News::Open), true);
+                    self.going = vec![left("Example Writer")];
                 }
                 return;
             }
@@ -413,8 +413,8 @@ impl Asking {
 const LATE: &str = "Nothing was started: Windows didn't answer in time. Try again.";
 const FAILED: &str = "Nothing was started: Mister Cleaner had an error. Its log says more.";
 
-/// The question's words. What is started comes first and stays in sight while the rest scrolls; no
-/// program writes it, it is worked out from the entry. Everything a program wrote about itself
+/// The question's words. That it can't be undone and what is started come first and stay in sight while
+/// the rest scrolls; no program writes them, the command is worked out from the entry. Everything a program wrote about itself
 /// stands after a label of ours, on one line that is cut, so it can neither push the command away
 /// nor pass for one of our own lines.
 struct Told {
@@ -422,10 +422,12 @@ struct Told {
     /// What a program wrote: our label, and its words.
     rows: Vec<(&'static str, String)>,
     ours: Vec<String>,
-    /// All of the command was drawn where it can be seen.
+    /// All that stays was drawn where it can be seen: [`NO_WAY_BACK`] and the command.
     readable: bool,
 }
 
+const NO_WAY_BACK: &str =
+    "Mister Cleaner can't undo this. To have the program back, install it again.";
 const STARTED: &str = "This is started:";
 /// Said in place of the rest when the window is too low for the command.
 const TOO_LOW: &str = "The window is too small to show the whole command. Make it larger to go on.";
@@ -480,10 +482,6 @@ impl Told {
                      what it removes, and that may include your settings and files in the program."
             )),
             other,
-            Some(
-                "Mister Cleaner can't undo this. To have the program back, install it again."
-                    .into(),
-            ),
             Some(rights.into()),
         ];
         Told {
@@ -496,7 +494,7 @@ impl Told {
 
     /// All of it, for a screen reader.
     fn said(&self) -> String {
-        let mut all = vec![format!("{STARTED} {}", self.command)];
+        let mut all = vec![NO_WAY_BACK.into(), format!("{STARTED} {}", self.command)];
         all.extend(self.rows.iter().map(|(label, s)| format!("{label} {s}")));
         all.extend(self.ours.iter().cloned());
         all.join("\n")
@@ -506,10 +504,11 @@ impl Told {
         lines(s, |s| text::width(ui, s, UI) <= width)
     }
 
-    /// How high the part that stays is: the command under its heading.
+    /// How high the part that stays is: no way back, and the command under its heading.
     fn top(&self, ui: &Ui, width: f32) -> f32 {
+        let undo = Self::broken(ui, NO_WAY_BACK, width).len();
         let lines = Self::broken(ui, &self.command, width).len();
-        (1 + lines) as f32 * LINE + UNDER
+        undo as f32 * LINE + UNDER + (1 + lines) as f32 * LINE + UNDER
     }
 }
 
@@ -530,21 +529,23 @@ impl Words for Told {
             let place = Rect::from_min_size(pos2(at.min.x, y), size);
             dialog::paragraph(ui, id.with(("said", n)), place, said);
         };
+        let undo = Self::broken(ui, NO_WAY_BACK, at.width());
         let command = Self::broken(ui, &self.command, at.width());
         let top = self.top(ui, at.width());
         // Two lines of the rest have to be in sight as well.
         self.readable = top + 2.0 * LINE <= view.height();
 
-        node(
-            ui,
-            0,
-            view.min.y,
-            1 + command.len(),
-            &format!("{STARTED} {}", self.command),
-        );
-        text::draw(ui, pos2(at.min.x, view.min.y), STARTED, UI_BOLD, t.text, bg);
+        node(ui, 0, view.min.y, undo.len(), NO_WAY_BACK);
+        for (n, line) in undo.iter().enumerate() {
+            let y = view.min.y + n as f32 * LINE;
+            text::draw(ui, pos2(at.min.x, y), line, UI, t.text, bg);
+        }
+        let started = view.min.y + undo.len() as f32 * LINE + UNDER;
+        let said = format!("{STARTED} {}", self.command);
+        node(ui, 1, started, 1 + command.len(), &said);
+        text::draw(ui, pos2(at.min.x, started), STARTED, UI_BOLD, t.text, bg);
         for (n, line) in command.iter().enumerate() {
-            let y = view.min.y + (n + 1) as f32 * LINE;
+            let y = started + (n + 1) as f32 * LINE;
             text::draw(ui, pos2(at.min.x, y), line, UI, t.text, bg);
         }
         if !self.readable {
@@ -553,7 +554,7 @@ impl Words for Told {
             let high = said.len() as f32 * LINE + 4.0;
             let place = Rect::from_min_max(pos2(view.min.x, view.max.y - high), view.max);
             ui.painter().rect_filled(place, 0.0, bg);
-            node(ui, 1, place.min.y, said.len(), TOO_LOW);
+            node(ui, 2, place.min.y, said.len(), TOO_LOW);
             for (n, line) in said.iter().enumerate() {
                 let y = place.min.y + 4.0 + n as f32 * LINE;
                 text::draw(ui, pos2(at.min.x, y), line, UI_BOLD, t.text, bg);
@@ -566,7 +567,7 @@ impl Words for Told {
         ui.set_clip_rect(rest);
         let mut y = at.min.y + top;
         for (n, (label, s)) in self.rows.iter().enumerate() {
-            node(ui, 1 + n, y, 1, &format!("{label} {s}"));
+            node(ui, 2 + n, y, 1, &format!("{label} {s}"));
             text::draw(ui, pos2(at.min.x, y), label, UI, t.text_dim, bg);
             let (short, _) = fit(ui, s, at.width() - LABEL);
             text::draw(ui, pos2(at.min.x + LABEL, y), &short, UI, t.text, bg);
@@ -575,7 +576,7 @@ impl Words for Told {
         y += UNDER;
         for (n, s) in self.ours.iter().enumerate() {
             let broken = Self::broken(ui, s, at.width());
-            node(ui, 1 + self.rows.len() + n, y, broken.len(), s);
+            node(ui, 2 + self.rows.len() + n, y, broken.len(), s);
             for line in broken {
                 text::draw(ui, pos2(at.min.x, y), &line, UI, t.text, bg);
                 y += LINE;

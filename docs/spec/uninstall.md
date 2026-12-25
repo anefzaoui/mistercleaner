@@ -53,13 +53,14 @@ again at the start itself (`crates/app/src/win32/uninstaller.rs`). For the proje
 on every PC: they start one only inside a Hyper-V machine whose script asked for it
 (`MCL_UNINSTALL_START=1`).
 
-- **A question comes before every start.** The whole command stands first and stays in sight while the rest
-  scrolls; in a window too low for it the button can't be pressed. Then the program, its publisher, its
+- **A question comes before every start.** That Mister Cleaner can't undo it stands first, then the whole
+  command; both stay in sight while the rest scrolls, and in a window too low for them the button can't be
+  pressed. Then the program, its publisher, its
   version and whom it is installed for. When an uninstaller that isn't waited for any more may still be
   open, it says that too. What a program wrote about itself stands after a label, cut to one line: it can't
   push the command away or pass for Mister Cleaner's own words. The question says that the uninstaller may
-  begin to remove at once, without another question, that it decides what goes, that Mister Cleaner can't
-  undo it, and who gives administrator rights. It can't be switched off and its answer isn't kept.
+  begin to remove at once, without another question, that it decides what goes, and who gives administrator
+  rights. It can't be switched off and its answer isn't kept.
 
 - **Rows of an earlier reading** say so above the list, when it couldn't be read again.
 - **The entry is read again** for the question, and once more after the yes. When it isn't what was shown,

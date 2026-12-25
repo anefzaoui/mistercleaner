@@ -99,6 +99,26 @@ impl Page {
         frame(&self.ctx, &mut self.st, events).join(" ")
     }
 
+    /// What a screen reader is told; its context has to have it switched on.
+    fn nodes(
+        &mut self,
+        events: Vec<Event>,
+    ) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
+        self.st.due.still(&self.ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1008.0, 669.0))),
+            events,
+            ..Default::default()
+        };
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 627.0));
+        let st = &mut self.st;
+        let mut out = self
+            .ctx
+            .run_ui(input, |ui| super::super::uninstall(ui, area, st));
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.expect("a tree").nodes
+    }
+
     fn select(&mut self, n: usize) {
         let id = self.st.shown[n];
         self.st.table.list.sel.set(id);
@@ -306,21 +326,7 @@ fn a_reader_presses_nothing_under_the_question() {
     let mut page = Page::new();
     page.ctx.enable_accesskit();
     page.asked(1);
-    let run = |page: &mut Page, events: Vec<Event>| {
-        page.st.due.still(&page.ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1008.0, 669.0))),
-            events,
-            ..Default::default()
-        };
-        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 627.0));
-        let st = &mut page.st;
-        let mut out = page
-            .ctx
-            .run_ui(input, |ui| super::super::uninstall(ui, area, st));
-        out.textures_delta.clear();
-        out.platform_output.accesskit_update.expect("a tree").nodes
-    };
+    let run = Page::nodes;
     let press = |target_node: NodeId| {
         vec![Event::AccessKitActionRequest(ActionRequest {
             action: Action::Click,
@@ -617,6 +623,95 @@ fn a_command_that_isnt_in_sight_isnt_started() {
     on_it(&page);
     page.key(Key::Enter);
     page.until(|p| !p.started().is_empty());
+}
+
+/// "Mister Cleaner can't undo this" is in sight, whole, whenever the button can be pressed: with a
+/// command of any length, all that can be said besides, and scrolled to the end, in every window. In
+/// the smallest one people can have, the longest command can still be started. (Light or dark changes no
+/// place; the pictures show both.)
+#[test]
+fn it_is_in_sight_that_it_cant_be_undone() {
+    let mut pressable = 0;
+    for (command, height) in [1_000, 900, 800, 700, 600, 500, 300, 60]
+        .into_iter()
+        .flat_map(|c| [669.0, 520.0, 400.0, 300.0, 200.0].map(|h| (c, h)))
+    {
+        for left in 0..3 {
+            let mut st = made_up("ask-most");
+            let At::Asking(asked) = &mut st.asking.at else {
+                panic!("no question");
+            };
+            let start = &mut asked.question.start;
+            let more = start.command().chars().count() - command;
+            let keep = start.arguments.len().saturating_sub(more);
+            start.arguments.truncate(keep);
+            let one = || Going::made_up("Example Writer", None, Some(News::Open), true);
+            st.asking.going = (0..left).map(|_| one()).collect();
+            let ctx = Context::default();
+            let mut draw = |events| seen_in((1008.0, height), &ctx, &mut st, events);
+            draw(vec![]);
+            let mut seen = vec![draw(vec![])];
+            for _ in 0..9 {
+                draw(vec![pressed(Key::PageDown)]);
+            }
+            seen.push(draw(vec![]));
+            let At::Asking(asked) = &st.asking.at else {
+                panic!("no question");
+            };
+            let what = format!("{command} characters, {height} high, {left} left open");
+            assert!(asked.readable || height < 669.0, "{what}: can't be pressed");
+            if !asked.readable {
+                continue;
+            }
+            pressable += 1;
+            for seen in seen {
+                let view = |s: &&crate::text::Seen| {
+                    s.pos.y >= s.clip.min.y && s.pos.y + dialog::LINE <= s.clip.max.y
+                };
+                let seen: Vec<_> = seen.iter().filter(view).map(|s| &*s.text).collect();
+                let seen = seen.join(" ");
+                assert!(
+                    seen.contains("Mister Cleaner can't undo this. To have the program back, install it again."),
+                    "{what}: {seen}"
+                );
+            }
+        }
+    }
+    assert!(pressable > 30, "{pressable}");
+}
+
+/// A screen reader hears it before the command, and comes to it before the button.
+#[test]
+fn a_reader_hears_first_that_it_cant_be_undone() {
+    use egui::accesskit::Role;
+    let mut page = Page::new();
+    page.ctx.enable_accesskit();
+    page.asked(1);
+    let nodes = page.nodes(vec![]);
+    let (_, dialog) = nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Dialog)
+        .expect("the question");
+    let said = dialog.description().expect("its words");
+    assert!(
+        said.starts_with("Mister Cleaner can't undo this."),
+        "{said}"
+    );
+    // In the order it is read: each part, then what is in it.
+    let mut read: Vec<&str> = Vec::new();
+    let mut todo: Vec<_> = dialog.children().iter().rev().collect();
+    while let Some(id) = todo.pop() {
+        let (_, node) = nodes.iter().find(|(n, _)| n == id).expect("a part");
+        read.extend(node.label().or(node.value()));
+        todo.extend(node.children().iter().rev());
+    }
+    let place = |what: &str| read.iter().position(|s| s.starts_with(what));
+    let undo = place("Mister Cleaner can't undo this.").expect("a line of its own");
+    assert!(undo < place(STARTED).expect("the command"), "{read:?}");
+    assert!(
+        undo < place("Start uninstaller").expect("the button"),
+        "{read:?}"
+    );
 }
 
 /// For a product of Windows' installer its own name for it is in the question.
