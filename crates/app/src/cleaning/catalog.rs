@@ -6,8 +6,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use mcl_cleaners::mark::{Agreed, State};
 use mcl_cleaners::page::{self, PageItem, Tab};
+use mcl_cleaners::reach::Reach;
 use mcl_cleaners::{Item, ItemKind, Source, WinVer};
 
+use crate::abilities::SETS_PROVEN;
 use crate::appicons::Known;
 
 /// What kind of group a heading is, for its icon.
@@ -53,10 +55,28 @@ pub enum Row {
         /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
         /// own code, which isn't written yet.
         defs: Vec<String>,
+        /// How much of its job a clean does today ([`page::built`]).
+        reach: Reach,
         /// What is known of the program or Windows item it names, for its own icon; none for
         /// a part of its group's program (Firefox's Cookies), under that program's icon.
         icon: Option<Known>,
     },
+}
+
+impl Row {
+    /// Whether a clean does this item's job, or the main part of it; never for a heading. One that
+    /// isn't built can't be ticked: the page says why, and a tick saved for it waits.
+    pub fn built(&self) -> bool {
+        matches!(self, Row::Item { reach, .. } if reach.can_be_ticked())
+    }
+
+    /// Why it can't be ticked, or what of it stays; none when all of its job is done.
+    pub fn reach_said(&self) -> Option<&'static str> {
+        match self {
+            Row::Item { reach, .. } => reach.sentence(),
+            Row::Group { .. } => None,
+        }
+    }
 }
 
 /// The applications' headings in the order the tab shows them, after the browsers.
@@ -119,6 +139,7 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             // One nobody has sorted isn't offered, so it never gets here.
             unread: false,
             defs: p.definitions.iter().map(|d| d.to_string()).collect(),
+            reach: page::built_by(p.definitions, page::own_code(p.id), SETS_PROVEN),
             icon: None,
         });
     }
@@ -223,6 +244,7 @@ pub fn app_rows(
                 note: d.note().map(str::to_string),
                 unread: d.unread,
                 defs: vec![d.id.clone()],
+                reach: page::built([d], None, SETS_PROVEN),
                 icon: None,
             });
         }
@@ -395,7 +417,10 @@ mod tests {
         let bin = page.iter().position(|p| p.id == ITEM).unwrap();
         page[bin].definitions = &[];
         assert!(listed(&page), "the only one that works");
-        page[bin].definitions = &["bleachbit/made/up"];
+        // An edit inside a database, which nothing does yet, is no job done.
+        page[bin].definitions = &["bleachbit/firefox/vacuum"];
+        assert!(listed(&page), "still the only one that works");
+        page[bin].definitions = &["bleachbit/firefox/cache"];
         assert!(!listed(&page));
         // Our own code counts as well.
         page[bin].definitions = &[];
@@ -686,15 +711,15 @@ mod tests {
         assert!(bytes * 2 < mcl_settings::carry::MOST, "{bytes} bytes");
     }
 
-    /// An item of the page that does nothing yet: a tick it got doesn't count once our own code, or
-    /// a definition, does its job.
+    /// An item of the page that does nothing yet: once our own code, or a definition, does its job,
+    /// its mark is another, so a tick it got is told from one given to what it does.
     #[test]
     fn a_tick_on_what_does_nothing_yet_is_not_for_what_it_does_later() {
         let rows = page_rows(page::PAGE_ITEMS, Tab::Windows, None);
         let defs = &mcl_cleaners::definitions().items;
         let nothing = rows
             .iter()
-            .filter(|r| matches!(r, Row::Item { defs, .. } if defs.is_empty()));
+            .filter(|r| matches!(r, Row::Item { .. }) && !r.built());
         let mut met = 0;
         for row in nothing {
             let today = mark(row, defs);
@@ -852,6 +877,84 @@ mod tests {
             ]
         );
         let starts = crate::cleaning::ticks::Ticks::default().starts(&rows, &|_| unreachable!());
-        assert_eq!(starts.iter().filter(|on| **on).count(), 4);
+        // DNS Cache isn't built yet: it starts ticked once it is.
+        assert_eq!(starts.iter().filter(|on| **on).count(), 3);
+    }
+
+    /// An item can be ticked when a definition that can be carried out, or code of ours, does its main
+    /// job, whichever tab it is on. This version leaves databases whole, so an item whose job is in
+    /// one is off, whatever its definition says; it is on by itself once that is proven.
+    #[test]
+    fn an_item_is_built_when_something_does_its_job() {
+        let defs = &mcl_cleaners::definitions().items;
+        let def = |id: &str| defs.iter().find(|d| d.id == id).unwrap();
+        let (files, edits) = (
+            def("bleachbit/firefox/cache"),
+            def("bleachbit/firefox/vacuum"),
+        );
+        let logins = def("bleachbit/google_chrome/passwords");
+        assert_eq!(page::built([], None, false), Reach::NotBuilt);
+        assert_eq!(page::built([], Some("deletes them"), false), Reach::Whole);
+        assert_eq!(page::built([edits], None, false), Reach::NothingLeft);
+        assert_eq!(page::built([edits], Some("edits it"), false), Reach::Whole);
+        assert_eq!(page::built([logins], None, false), Reach::NothingLeft);
+        // Once databases may go, what is still off has no code.
+        assert_eq!(page::built([logins], None, true), Reach::Whole);
+        assert_eq!(page::built([edits], None, true), Reach::NotBuilt);
+        // Whatever a later version names an item's definition: its rules say it, and no list does.
+        let mut later = files.clone();
+        later.id = "own/windows/later".into();
+        assert!(page::built([&later], None, false).can_be_ticked());
+
+        let mut not = Vec::new();
+        for tab in [Tab::Windows, Tab::Applications] {
+            for row in page_rows(page::PAGE_ITEMS, tab, None) {
+                let Row::Item { id, defs: jobs, .. } = &row else {
+                    assert!(!row.built(), "a heading");
+                    continue;
+                };
+                if jobs.is_empty() {
+                    assert_eq!(row.built(), page::own_code(id).is_some(), "{id}");
+                } else if !row.built() {
+                    assert!(row.reach_said().unwrap().contains("database"), "{id}");
+                    not.push(id.clone());
+                }
+            }
+        }
+        assert_eq!(
+            not,
+            [
+                "mcl/edge/cookies",
+                "mcl/edge/internet-history",
+                "mcl/edge/saved-form-information",
+                "mcl/edge/saved-passwords",
+                "mcl/edge/compact-databases",
+                "mcl/firefox/internet-history",
+                "mcl/firefox/cookies",
+                "mcl/firefox/saved-form-information",
+                "mcl/firefox/compact-databases",
+                "mcl/chrome/internet-history",
+                "mcl/chrome/cookies",
+                "mcl/chrome/saved-form-information",
+                "mcl/chrome/saved-passwords",
+                "mcl/chrome/compact-databases",
+            ],
+            "their job is in a database"
+        );
+    }
+
+    /// The entries of the Applications tab go by the same rule: one that names only databases is off.
+    #[test]
+    fn an_application_of_which_only_databases_would_go_is_off() {
+        let rows = every_row(false);
+        let apps = rows.iter().filter(|r| match r {
+            Row::Item { id, .. } => !id.starts_with("mcl/"),
+            Row::Group { .. } => false,
+        });
+        let (on, off): (Vec<&Row>, Vec<&Row>) = apps.partition(|r| r.built());
+        assert!(off.len() > 100, "{}", off.len());
+        assert!(on.len() > off.len(), "{} on, {} off", on.len(), off.len());
+        assert!(off.iter().all(|r| r.reach_said().is_some()));
+        assert!(on.iter().any(|r| r.reach_said().is_some()), "a part stays");
     }
 }

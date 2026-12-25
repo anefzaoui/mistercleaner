@@ -3,12 +3,18 @@
 
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
-use super::PageState;
-use super::custom::{GroupIcon, ROW_H, TICK, button, button_off, group_icon, px};
+use super::custom::{GroupIcon, ROW_H, TICK, button_off, group_icon, px};
+use super::{PageState, soon};
 use crate::list::{self, BarShow, Command, Geometry, List};
 use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
+
+// The button for it is drawn off, and starts nothing.
+const _: () = assert!(
+    !crate::abilities::FIX_REGISTRY,
+    "no button fixes the registry yet"
+);
 
 pub const REGISTRY: &[&str] = &[
     "Missing Shared DLLs",
@@ -27,6 +33,9 @@ pub const REGISTRY: &[&str] = &[
     "Sound Events",
     "Windows Services",
 ];
+
+/// What the page will do; it isn't built yet.
+const WILL_HOLD: &[&str] = &["Here you will find registry entries that lead nowhere."];
 
 /// The list's columns: title and left edge (each edge is a 1 px divider; titles start 14 px
 /// right of it). The first column holds the select-all check box.
@@ -292,8 +301,11 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     };
     list::show(ui, &mut st.registry_issues, &issues, |_, _| {});
     list::dev(ui, &mut st.registry_issues, "registry-issues", issues_id());
+    let c = issues.geo.area.center();
+    let top = (c.y - soon::height(WILL_HOLD.len()) / 2.0).round();
+    soon::centred(ui, c.x, top, WILL_HOLD);
 
-    button(
+    button_off(
         ui,
         Rect::from_min_max(
             pos2(p.x(330.0), p.bottom(582.0)),

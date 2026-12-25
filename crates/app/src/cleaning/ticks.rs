@@ -6,7 +6,8 @@
 //! said goes with it, and what it deletes: `mcl_cleaners::mark`). Another mark counts for a safe
 //! entry only, which deletes what comes back by itself: an update of the definitions doesn't untick
 //! it. For an entry nobody has read no tick counts. Any other value is no tick, also where the box
-//! starts ticked. Whatever isn't used stays in the file.
+//! starts ticked. An entry that isn't built yet ([`Row::built`]) is never ticked, and takes no
+//! tick; one saved for it waits. Whatever isn't used stays in the file.
 
 use mcl_cleaners::mark::{NOTHING, is_mark};
 use mcl_settings::Object;
@@ -49,23 +50,32 @@ impl Ticks {
         else {
             return false;
         };
-        let Some(word) = self.list.get(id) else {
-            return by_default(row);
+        let word = self.list.get(id);
+        // Asked only of what may be ticked: the answer is in the definitions.
+        if (word.is_none() && !by_default(row)) || !row.built() {
+            return false;
+        }
+        let Some(word) = word else {
+            return true;
         };
         match word.as_str().and_then(|word| word.strip_prefix(ON)) {
             _ if *unread => false,
-            // Ticked while it did nothing: as if never touched, once it does something.
-            Some(NOTHING) => mark(row) == NOTHING || by_default(row),
+            // Ticked while it did nothing: it counts now that it does something, but never for a
+            // loss, which nobody could agree to then.
+            Some(NOTHING) => loses.is_none(),
             Some(given_to) if is_mark(given_to) => loses.is_none() || given_to == mark(row),
             _ => false,
         }
     }
 
-    /// The person ticked or unticked `row`.
+    /// The person ticked or unticked `row`; nothing for one that isn't built yet.
     pub fn set(&mut self, row: &Row, on: bool, mark: Mark) {
         let Row::Item { id, .. } = row else {
             return;
         };
+        if !row.built() {
+            return;
+        }
         if on == by_default(row) {
             self.list.remove(id);
         } else {
@@ -131,7 +141,8 @@ mod tests {
             loses: matches!(is, Is::Loses | Is::Unread).then(|| "It is gone.".into()),
             note: None,
             unread: is == Is::Unread,
-            defs: Vec::new(),
+            defs: vec!["a definition".into()],
+            reach: mcl_cleaners::reach::Reach::Whole,
             icon: None,
         }
     }
@@ -149,9 +160,8 @@ mod tests {
             (on(M), M, [true, true, true, false]),
             // Its rules or its sentence changed: a safe one keeps its tick, a loss doesn't.
             (on(M), N, [true, true, false, false]),
-            (on(NOTHING), NOTHING, [true, true, true, false]),
-            // It does something now: as if never touched.
-            (on(NOTHING), M, [false, true, false, false]),
+            // Given while it did nothing: a safe one is ticked, a loss nobody agreed to isn't.
+            (on(NOTHING), M, [true, true, false, false]),
             ("off".into(), M, [false; 4]),
             ("off".into(), N, [false; 4]),
             // Not a word of ours.
@@ -187,6 +197,45 @@ mod tests {
             let saved = ticks.unsaved().expect("changed");
             let word = saved.get("a").and_then(|w| w.as_str().map(str::to_owned));
             assert_eq!(word, wanted, "{is:?} {on}");
+        }
+    }
+
+    /// An entry that isn't built yet is never ticked and takes no tick; the one saved for it stays
+    /// as it is, and is there again once the entry is built.
+    #[test]
+    fn a_tick_on_what_is_not_built_waits() {
+        for is in [Is::Safe, Is::On, Is::Loses] {
+            let built = row("a", is);
+            let mut unbuilt = built.clone();
+            if let Row::Item { reach, .. } = &mut unbuilt {
+                *reach = mcl_cleaners::reach::Reach::MainJobStays;
+            }
+            for word in [
+                None,
+                Some("off".to_owned()),
+                Some(format!("{ON}{M}")),
+                Some(format!("{ON}{NOTHING}")),
+            ] {
+                let mut list = Object::new();
+                if let Some(word) = &word {
+                    list.insert("a".into(), word.clone().into());
+                }
+                let mut ticks = Ticks::saved(list.clone());
+                let starts = ticks.starts(std::slice::from_ref(&unbuilt), &|_| unreachable!());
+                assert_eq!(starts, [false], "{is:?} {word:?}");
+                for on in [true, false] {
+                    ticks.set(&unbuilt, on, &|_| unreachable!());
+                }
+                assert_eq!(ticks.unsaved(), None, "{is:?} {word:?}");
+                assert_eq!(ticks.list, list, "{is:?} {word:?}");
+                let wanted = match word.as_deref() {
+                    None => is == Is::On,
+                    Some(OFF) => false,
+                    Some(word) => is != Is::Loses || word.ends_with(M),
+                };
+                let starts = ticks.starts(std::slice::from_ref(&built), &|_| M.into());
+                assert_eq!(starts, [wanted], "{is:?} {word:?}, built");
+            }
         }
     }
 

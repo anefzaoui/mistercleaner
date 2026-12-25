@@ -907,7 +907,6 @@ pub fn show(
     // Focus marks show only for someone using the keys.
     let keys_used = list::keyboard_in_use(&ctx);
     let button = w::button(ui, copy_page, "Copy page", false, true);
-    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Copy page"));
     if button.has_focus() && keys_used {
         list::focus_mark(ui, copy_page.shrink(3.0), t.text);
     }
@@ -2053,7 +2052,7 @@ fn hint_mark(p: &egui::Painter, c: Pos2, col: Color32) {
 }
 
 /// A check box's tick, in a 12 px box.
-fn tick(ui: &Ui, b: Rect, c: Color32) {
+pub(crate) fn tick(ui: &Ui, b: Rect, c: Color32) {
     let p = ui.painter();
     let o = b.min;
     p.line_segment(

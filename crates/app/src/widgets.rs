@@ -3,7 +3,7 @@
 
 use egui::{
     Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Response, Sense, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::metrics as m;
@@ -27,8 +27,14 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
         r,
         ui.scope_id()
             .with(("btn", label, r.min.x as i32, r.min.y as i32)),
-        Sense::click(),
+        // One that is off takes no click, and the Tab key passes it.
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
+    resp.widget_info(|| WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
     let t = theme::get();
     let (bg, fg, border) = match (primary, enabled) {
         (_, false) => (t.button_off_bg, t.text_dim, t.border),
@@ -122,20 +128,9 @@ pub fn list_header_cells(r: Rect, cols: &[(&str, f32)]) -> Vec<Rect> {
         .collect()
 }
 
-/// An empty list body with a border, optionally with a grey hint in the middle.
-pub fn list_body(ui: &Ui, r: Rect, hint: &str) {
-    let t = theme::get();
-    let p = ui.painter();
-    p.rect_filled(r, 0.0, t.content_bg);
-    if !hint.is_empty() {
-        p.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            hint,
-            font(m::FONT_UI),
-            t.text_dim,
-        );
-    }
+/// An empty list body.
+pub fn list_body(ui: &Ui, r: Rect) {
+    ui.painter().rect_filled(r, 0.0, theme::get().content_bg);
 }
 
 pub fn frame(ui: &Ui, r: Rect) {

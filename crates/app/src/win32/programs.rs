@@ -216,7 +216,7 @@ fn says_nothing_there(e: &std::io::Error) -> bool {
 
 /// `path` as this program has to ask for it. A 32-bit program that asks 64-bit Windows for System32
 /// is given another folder; the real one goes by the name Sysnative there.
-fn asked_as(path: &Path) -> PathBuf {
+pub(super) fn asked_as(path: &Path) -> PathBuf {
     if cfg!(target_pointer_width = "64") || !ThisPc.has_32_bit_view() {
         return path.to_path_buf();
     }
@@ -396,26 +396,19 @@ impl Pc for ThisPc {
     }
 
     fn look(&self, path: &Path) -> Look {
-        let path = &asked_as(path);
-        let md = match std::fs::symlink_metadata(path) {
-            Ok(md) => md,
-            Err(e) if says_nothing_there(&e) => return Look::Nothing,
-            Err(_) => return Look::Unknown,
-        };
-        if md.file_type().is_symlink() {
-            return match std::fs::read_link(path) {
-                Ok(to) => link_to(to),
-                Err(_) => Look::Unknown,
-            };
+        look_at(&asked_as(path))
+    }
+
+    fn look_whole(&self, path: &Path) -> Look {
+        let path = asked_as(path);
+        let text = path.as_os_str().to_string_lossy();
+        if text.starts_with(r"\\") {
+            return look_at(&path);
         }
-        if md.is_dir() {
-            return Look::Dir;
-        }
-        if md.file_attributes() & AWAY != 0 {
-            Look::Online
-        } else {
-            Look::File
-        }
+        // After this prefix Windows takes the path to the letter.
+        let mut whole = std::ffi::OsString::from(r"\\?\");
+        whole.push(&path);
+        look_at(Path::new(&whole))
     }
 
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
@@ -446,6 +439,29 @@ impl Pc for ThisPc {
         let n =
             unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, out.as_mut_ptr(), len) };
         String::from_utf16_lossy(&out[..usize::try_from(n).unwrap_or(0)])
+    }
+}
+
+/// What is at `path`, which is asked for as it stands.
+fn look_at(path: &Path) -> Look {
+    let md = match std::fs::symlink_metadata(path) {
+        Ok(md) => md,
+        Err(e) if says_nothing_there(&e) => return Look::Nothing,
+        Err(_) => return Look::Unknown,
+    };
+    if md.file_type().is_symlink() {
+        return match std::fs::read_link(path) {
+            Ok(to) => link_to(to),
+            Err(_) => Look::Unknown,
+        };
+    }
+    if md.is_dir() {
+        return Look::Dir;
+    }
+    if md.file_attributes() & AWAY != 0 {
+        Look::Online
+    } else {
+        Look::File
     }
 }
 
@@ -531,7 +547,7 @@ mod tests {
     use super::*;
     use crate::tools::startup::exact;
     use crate::tools::startup::{Place, details, listed};
-    use crate::tools::{Found, local_dir, local_file};
+    use crate::tools::{Found, file_to_start, local_dir, local_file};
     use windows_sys::Win32::System::Registry::{
         KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, RegCreateKeyExW,
         RegDeleteTreeW, RegSetValueExW,
@@ -898,6 +914,30 @@ mod tests {
         std::fs::remove_dir(real.join("link")).unwrap();
     }
 
+    /// Windows itself makes `Example Inc` for `Example Inc.` and opens it by both names, unless a
+    /// folder has the name to the letter.
+    #[test]
+    fn a_folder_written_with_a_dot_is_started_from_by_its_own_name() {
+        let own = scratch();
+        let real = std::fs::canonicalize(own.path()).unwrap();
+        let real = PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"));
+        let dotted = real.join("Example Inc.");
+        std::fs::create_dir(&dotted).unwrap();
+        std::fs::write(dotted.join("un.exe"), "x").unwrap();
+        let written = dotted.join("un.exe");
+        let plain = real.join("Example Inc").join("un.exe");
+        let alone = file_to_start(&written, &ThisPc);
+        let name = file_to_start(&real.join(r"Example Inc\un.exe."), &ThisPc);
+        let whole = PathBuf::from(format!(r"\\?\{}", dotted.display()));
+        std::fs::create_dir(&whole).unwrap();
+        let both = file_to_start(&written, &ThisPc);
+        // Removed by its whole name before anything can fail: the folder's own clean-up can't.
+        std::fs::remove_dir(&whole).unwrap();
+        assert_eq!(alone, Found::File(plain));
+        assert_eq!(both, Found::Misread);
+        assert_eq!(name, Found::Misread);
+    }
+
     /// Only what surely isn't there is nothing: each error as Windows gives it.
     #[test]
     fn an_error_that_isnt_not_found_doesnt_say_nothing_is_there() {
@@ -997,6 +1037,33 @@ mod tests {
             );
         }
         println!("UNREAD\t{:?}", listed.unread);
+        println!("TOOK\t{} ms", began.elapsed().as_millis());
+    }
+
+    /// In a test machine: what the Uninstall page lists there, as [`what_starts_here`] does.
+    #[test]
+    #[ignore = "prints what is installed on this PC: in a test machine only"]
+    fn what_is_installed_here() {
+        use crate::tools::uninstall::{icon, programs};
+        assert_eq!(
+            std::env::var("MCL_TEST_MACHINE").as_deref(),
+            Ok("1"),
+            "only in a test machine"
+        );
+        let began = std::time::Instant::now();
+        let listed = programs(&ThisPc);
+        for p in &listed.programs {
+            println!(
+                "ROW\t{}\t{}\t{}\t{}\t{}\t{:?}",
+                p.name,
+                p.publisher.as_deref().unwrap_or_default(),
+                p.version.as_deref().unwrap_or_default(),
+                p.installed.map(|d| d.to_string()).unwrap_or_default(),
+                p.size.unwrap_or_default(),
+                icon(p, &ThisPc).files.first()
+            );
+        }
+        println!("UNREAD\t{:?}\t{:?}", listed.unread, listed.cut);
         println!("TOOK\t{} ms", began.elapsed().as_millis());
     }
 }

@@ -296,6 +296,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.prefs.finish();
+        // A change at work is finished or stopped cleanly; what is cut is settled at the next start.
+        crate::own_changes::finish(std::time::Duration::from_secs(5));
     }
 }
 
@@ -593,6 +595,77 @@ mod tests {
             at(Role::Link, Some("Check for updates")),
         ];
         assert!(order.is_sorted(), "{order:?} in {read:?}");
+    }
+
+    /// Under an open question the menu on the left, the page and the bottom bar are off to a screen reader,
+    /// and its presses there do nothing; after it they work.
+    #[test]
+    fn a_reader_cant_leave_the_page_under_a_question() {
+        use crate::pages::dialog::{self, Dialog, Plain};
+        use egui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+        let mut app = App::new(Some((Section::Options, None)), theme::Choice::Light);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let frame = |app: &mut App, asks: bool, target: Option<NodeId>| {
+            let click = |target_node| {
+                egui::Event::AccessKitActionRequest(ActionRequest {
+                    action: Action::Click,
+                    target_tree: TreeId::ROOT,
+                    target_node,
+                    data: None,
+                })
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    vec2(m::CLIENT_W, m::CLIENT_H),
+                )),
+                events: target.map(click).into_iter().collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                app.window(ui);
+                if asks {
+                    let d = Dialog {
+                        id: egui::Id::unique("a-question"),
+                        title: "Turn off Example?",
+                        description: "",
+                        button: "Turn off",
+                        on: true,
+                    };
+                    dialog::show(ui, &d, &mut 0.0, &mut Plain(&["Words.".to_string()]));
+                }
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.expect("a tree").nodes
+        };
+        frame(&mut app, true, None);
+        let nodes = frame(&mut app, true, None);
+        let menu = |n: &&(NodeId, egui::accesskit::Node)| {
+            n.1.role() == Role::Tab && n.1.label() == Some(Section::Tools.label())
+        };
+        let (tools, node) = nodes.iter().find(menu).expect("Tools in the menu");
+        assert!(node.is_disabled());
+        let on: Vec<_> = nodes
+            .iter()
+            .filter(|(_, n)| n.supports_action(Action::Click) && !n.is_disabled())
+            .filter_map(|(_, n)| n.label())
+            .collect();
+        assert!(on.contains(&"Turn off") && on.contains(&"Cancel"), "{on:?}");
+        assert!(
+            on.iter()
+                .all(|n| ["Turn off", "Cancel", "Close", "Turn off Example?"].contains(n)),
+            "{on:?}"
+        );
+        frame(&mut app, true, Some(*tools));
+        assert_eq!(app.section, Section::Options);
+        for _ in 0..2 {
+            let nodes = frame(&mut app, false, None);
+            let node = nodes.iter().find(menu).expect("Tools in the menu");
+            assert!(!node.1.is_disabled());
+        }
+        frame(&mut app, false, Some(*tools));
+        assert_eq!(app.section, Section::Tools);
     }
 
     /// Tab goes through the sidebar, then the page, then the bottom bar's link, once each round.
