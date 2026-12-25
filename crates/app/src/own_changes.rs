@@ -132,25 +132,42 @@ pub fn made_up(
     dir: &std::path::Path,
     system: mcl_changes::fake::FakeSystem,
 ) -> Result<Session, Refused> {
+    made_up_waking(dir, system, || {})
+}
+
+/// [`made_up`], with what the session calls after each piece of news: one that waits there keeps the
+/// session from ending.
+#[cfg(test)]
+pub fn made_up_waking(
+    dir: &std::path::Path,
+    system: mcl_changes::fake::FakeSystem,
+    wake: impl Fn() + Send + 'static,
+) -> Result<Session, Refused> {
+    let config = door::made_up_config(dir);
+    let make = move || Ok((system, config));
+    Session::start(Act::SwitchStartup, None, place_of(dir), make, wake)
+}
+
+/// Waits until the session that was opened last over `dir` is gone, its journal closed: a page is
+/// done with its session before that. For a test that opens the journal itself.
+#[cfg(test)]
+pub fn let_go(dir: &std::path::Path) {
+    let gone = door::finish_one(place_of(dir), std::time::Duration::from_secs(60));
+    assert!(gone, "the session doesn't end");
+}
+
+/// The one place of all sessions over `dir`.
+#[cfg(test)]
+fn place_of(dir: &std::path::Path) -> &'static One {
     use std::collections::HashMap;
     use std::path::PathBuf;
     static PLACES: std::sync::Mutex<Option<HashMap<PathBuf, &'static One>>> =
         std::sync::Mutex::new(None);
-    let one = {
-        let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
-        let places = places.get_or_insert_with(HashMap::new);
-        *places
-            .entry(dir.to_path_buf())
-            .or_insert_with(|| Box::leak(Box::new(One::new())))
-    };
-    let config = door::made_up_config(dir);
-    Session::start(
-        Act::SwitchStartup,
-        None,
-        one,
-        move || Ok((system, config)),
-        || {},
-    )
+    let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
+    let places = places.get_or_insert_with(HashMap::new);
+    places
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| Box::leak(Box::new(One::new())))
 }
 
 /// Whether there is a journal to look into, so that a look alone makes none.

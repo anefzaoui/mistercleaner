@@ -253,6 +253,8 @@ Phase E, the classic cleaner's features done properly:
     - 🔄 The account's own entries, on Windows 8 and later: built, and off in every release until it has passed in the test machines
       - ✅ A test machine is known by its firmware, so one with Windows 7 is known too; anything else, or no answer, keeps it closed
       - ✅ A switch that Windows couldn't put on the disk, right after it or at the next start, is told as open, with its undo, and one that hit another entry is taken back all the same
+      - ✅ What became of such a switch is told once it is known (it holds, it didn't, or something else wrote the record), and one that was cut before anything was written isn't called a switch
+      - ✅ A switch of several entries is told as whole only when all of them stand so, and one that couldn't be read isn't said not to hold
     - 📋 The whole computer's entries, with an administrator's rights
     - 📋 Scheduled tasks, once they are listed
     - 📋 Windows 7, whose System Configuration takes an entry out of its place

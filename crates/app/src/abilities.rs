@@ -24,6 +24,10 @@ pub const FIX_REGISTRY: bool = false;
 /// Tools > Startup: Enable and Disable. `own_changes/door.rs` asks it each time; a build for tests
 /// also does them in a test machine. (Delete isn't there yet, and stays off.)
 pub const SWITCH_STARTUP: bool = false;
+const _: () = assert!(
+    !SWITCH_STARTUP,
+    "not proven in the test machines yet: the change that has the proof takes this out"
+);
 
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;

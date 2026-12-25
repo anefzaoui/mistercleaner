@@ -271,6 +271,35 @@ fn it_waits_for_another_page_and_goes_on() {
     p.switching.answer(false);
 }
 
+/// The page is done with its session before that has ended: here its thread is held back, as a slow PC
+/// may do. Nobody else gets in until it is gone, and an order of that moment waits for it.
+#[test]
+fn an_idle_page_may_still_have_its_session() {
+    use std::sync::mpsc;
+    let mut p = Page::new();
+    let (system, dir) = (p.system.clone(), p.dir.path().to_path_buf());
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Arc::new(Mutex::new(wait));
+    let open = move |_: &Context| {
+        let wait = wait.clone();
+        // Once `go` is dropped nothing is held back any more.
+        let held = move || _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(60));
+        own_changes::made_up_waking(&dir, system.clone(), held)
+    };
+    p.switching = Switching::with(Box::new(open), p.mine.watch(&p.system));
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    let next = own_changes::made_up(p.dir.path(), p.system.clone());
+    assert_eq!(next.err(), Some(Refused::Busy));
+    p.press(&["Chat"], false);
+    assert_eq!(p.switching.said(), Some(BUSY));
+    drop(go);
+    p.until(Switching::shows_a_question);
+    assert_eq!(p.yes(), "Chat is switched off.");
+    own_changes::let_go(p.dir.path());
+    assert!(own_changes::made_up(p.dir.path(), p.system.clone()).is_ok());
+}
+
 /// Stopped in the middle of a switch: the page looks up what stands and says so, and what was done
 /// can be undone.
 #[test]
@@ -350,12 +379,13 @@ fn undo_says_why_it_isnt_known_what_can_be_undone() {
         p.switching.look(&p.ctx);
         p.until(Switching::idle);
     };
-    // Its journal is damaged. The session before may still be closing it.
+    // Its journal is damaged.
+    own_changes::let_go(p.dir.path());
     let journal = p.dir.path().join("changes").join("journal.jsonl");
-    let whole = patient(|| std::fs::read_to_string(&journal));
+    let whole = std::fs::read_to_string(&journal).unwrap();
     let (first, rest) = whole.split_once('\n').unwrap();
     let damaged = format!("{first}\nnot a line of it\n{rest}");
-    patient(|| std::fs::write(&journal, &damaged));
+    std::fs::write(&journal, &damaged).unwrap();
     opened_again(&mut p);
     let why = p.switching.no_undo().unwrap();
     assert!(why.contains("is damaged"), "{why}");
@@ -365,18 +395,6 @@ fn undo_says_why_it_isnt_known_what_can_be_undone() {
     assert_eq!(p.switching.no_undo(), Some(RAISED));
     p.switching.closed = Some(shut(Closed::Raised));
     assert_eq!(p.switching.no_undo(), Some(RAISED));
-}
-
-/// What `f` gives once it can.
-fn patient<T>(f: impl Fn() -> std::io::Result<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(60);
-    loop {
-        match f() {
-            Ok(t) => return t,
-            Err(e) => assert!(Instant::now() < end, "{e}"),
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 /// What was switched before Mister Cleaner was started again can still be undone.
@@ -883,11 +901,11 @@ fn an_open_switch_is_told_when_the_page_opens() {
     p.until(Switching::idle);
     assert_eq!(p.switching.said(), Some(OPEN));
     assert_eq!(p.switching.undoable(), Some("switch off Chat"));
-    // On the disk by now: an ordinary switch.
-    p.switching.said = None;
+    // On the disk by now: an ordinary switch, and the words of an open one go.
     p.switching.look(&p.ctx);
     p.until(Switching::idle);
-    assert_eq!(p.switching.said(), None);
+    let held = "It is on the disk now and holds: switch off Chat.";
+    assert_eq!(p.switching.said(), Some(held));
     assert_eq!(p.switching.undoable(), Some("switch off Chat"));
 }
 
@@ -902,9 +920,190 @@ fn a_cut_switch_that_isnt_on_the_disk_says_both() {
     the_disk_says_no(&p, 1);
     p.switching.answer(true);
     p.until(Switching::idle);
-    let both = format!("{CUT} What it had already switched can be undone. {CUT_OPEN}");
+    let may = "It may have switched something: look at the list. Undo puts the old record back.";
+    let both = format!("{CUT} {may} {CUT_OPEN}");
     assert_eq!(p.switching.said(), Some(&*both));
     assert_eq!(p.switching.undoable(), Some("switch off 2 entries"));
+}
+
+/// Stopped before anything was written, and the disk says no: nobody knows that yet, so it isn't said
+/// that something was switched. Once the disk takes it, it is known.
+#[test]
+fn a_cut_before_the_write_isnt_called_a_switch() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.system.crash_before(Op::SetValue);
+    the_disk_says_no(&p, 1);
+    p.switching.answer(true);
+    p.until(Switching::idle);
+    let said = p.switching.said().unwrap().to_string();
+    assert!(said.starts_with(CUT), "{said}");
+    assert!(!said.contains("already switched"), "{said}");
+    assert!(said.contains("may have switched something"), "{said}");
+    assert_eq!(p.first_byte("Chat"), None);
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.said(), Some(NOT_HELD));
+    assert_eq!(p.switching.undoable(), None);
+}
+
+const NOT_HELD: &str =
+    "This switch doesn't hold, the record is as it was before it: switch off Chat.";
+
+/// A restart took the open switch back, or something else wrote the record: the next opening says so,
+/// once, in place of what was said while it was open.
+#[test]
+fn an_open_switch_that_didnt_hold_is_told_when_the_page_opens() {
+    for foreign in [false, true] {
+        let mut p = not_on_the_disk();
+        assert!(p.switching.said().unwrap().contains("may be switched off"));
+        if foreign {
+            p.system.put_value(&record(), "Chat", off_by_another());
+        } else {
+            let mut windows = p.system.clone();
+            mcl_changes::System::reg_delete_value(&mut windows, &record(), "Chat").unwrap();
+        }
+        p.switching.look(&p.ctx);
+        assert!(p.until(Switching::idle), "the list is read again");
+        let unclear = "This switch, or its undo, may not hold as it was made: switch off Chat. Look at the list.";
+        let want = if foreign { unclear } else { NOT_HELD };
+        assert_eq!(p.switching.said(), Some(want));
+        assert_eq!(p.switching.undoable(), None);
+        p.switching.said = None;
+        p.switching.look(&p.ctx);
+        p.until(Switching::idle);
+        assert_eq!(p.switching.said(), None, "once");
+    }
+}
+
+/// Two entries switched off. As they are undone another program has written one, so that one stays, and
+/// the disk refuses the other. Once that undo is on the disk it isn't said that the undo holds: one of
+/// the two is still switched off.
+#[test]
+fn an_undo_of_which_one_entry_stands_isnt_told_as_whole() {
+    let mut p = Page::new();
+    p.press(&["Chat", "Notes"], false);
+    p.until(Switching::shows_a_question);
+    assert_eq!(p.yes(), "2 entries are switched off.");
+    p.asks_back();
+    p.system.put_value(&record(), "Notes", off_by_another());
+    the_disk_says_no(&p, 1);
+    p.yes();
+    assert_eq!(p.first_byte("Chat"), None, "undone");
+    assert_eq!(p.first_byte("Notes"), Some(3), "still off");
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    let said = p.switching.said().unwrap();
+    assert!(!said.contains("Its undo is on the disk"), "{said}");
+    assert!(said.contains("may not hold as it was made"), "{said}");
+}
+
+/// Another order is what settles it: its own words come first, then what became of the open switch.
+#[test]
+fn an_open_switch_that_the_next_order_settles_is_told_after_it() {
+    let mut p = not_on_the_disk();
+    p.press(&["Notes"], false);
+    p.until(Switching::shows_a_question);
+    let held = "It is on the disk now and holds: switch off Chat.";
+    assert_eq!(p.yes(), format!("Notes is switched off. {held}"));
+    // A no says only that.
+    let mut p = not_on_the_disk();
+    p.press(&["Notes"], false);
+    p.until(Switching::shows_a_question);
+    p.switching.answer(false);
+    assert_eq!(p.switching.said(), Some(held));
+}
+
+/// Each way an open switch or undo can end has its words; several are one sentence.
+#[test]
+fn what_became_of_an_open_switch_has_its_words() {
+    let mut p = not_on_the_disk();
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    own_changes::let_go(p.dir.path());
+    let act = Act::SwitchStartup;
+    let (own, _) = own_changes::door::tried(act, p.dir.path(), p.system.clone());
+    let all: Vec<BatchView> = own.batches().cloned().collect();
+    let id = all[0].id;
+    let seq = *all[0].steps.keys().next().unwrap();
+    // `rest`: how the switch's other entries stand, settled before.
+    let with = |found: &[(Found, Status)], rest: &[Status]| {
+        let mut all = all.clone();
+        let one = all[0].steps[&seq].clone();
+        let stand = found.iter().map(|(_, s)| s).chain(rest);
+        for (n, status) in (seq..).zip(stand) {
+            let mut step = one.clone();
+            step.status = status.clone();
+            all[0].steps.insert(n, step);
+        }
+        let found = (seq..).zip(found).map(|(n, (f, _))| (id, n, f.clone()));
+        settled(&found.collect::<Vec<_>>(), &all, &[]).unwrap_or_default()
+    };
+    // As the engine has a step stand after it found this.
+    let after = |f: &Found| match f {
+        Found::Applied | Found::NotUndone => Status::Done,
+        Found::NotApplied => Status::Failed { partial: false },
+        Found::Partial => Status::Failed { partial: true },
+        Found::Undone => Status::Undone,
+        Found::Purged => Status::Purged,
+        Found::Unknown(why) => Status::Unknown(why.clone()),
+    };
+    let said = |found: &[Found]| {
+        let found: Vec<_> = found.iter().map(|f| (f.clone(), after(f))).collect();
+        with(&found, &[])
+    };
+    assert!(said(&[Found::Applied]).contains("holds"));
+    assert!(said(&[Found::Undone]).starts_with("Its undo is on the disk"));
+    assert!(said(&[Found::NotUndone]).contains("this switch stands"));
+    assert_eq!(said(&[Found::NotApplied]), NOT_HELD);
+    let mixed = said(&[Found::Applied, Found::NotApplied]);
+    assert!(mixed.ends_with("Look at the list."), "{mixed}");
+    // It couldn't be read: that isn't said to be a switch that didn't hold.
+    let unread = said(&[Found::Unknown("couldn't be read: no".into())]);
+    assert!(unread.contains("may not hold"), "{unread}");
+    // One entry of a switch settled, and another that stands otherwise: never told as whole.
+    for (f, other) in [
+        (Found::Applied, Status::Undone),
+        (Found::Applied, Status::Failed { partial: false }),
+        (Found::Applied, Status::Unknown("another".into())),
+        (Found::Undone, Status::Done),
+        (Found::Undone, Status::Unknown("another".into())),
+        (Found::NotApplied, Status::Done),
+        (Found::NotUndone, Status::Undone),
+    ] {
+        let one = [(f.clone(), after(&f))];
+        let said = with(&one, std::slice::from_ref(&other));
+        assert!(
+            said.contains("may not hold"),
+            "{f:?} beside {other:?}: {said}"
+        );
+    }
+    for (f, other, want) in [
+        (Found::Applied, Status::Done, "holds"),
+        (Found::Undone, Status::Undone, "Its undo is on the disk"),
+        (
+            Found::Undone,
+            Status::Failed { partial: false },
+            "Its undo is on the disk",
+        ),
+        (Found::NotApplied, Status::Undone, "as it was before"),
+        (Found::NotUndone, Status::Done, "this switch stands"),
+    ] {
+        let one = [(f.clone(), after(&f))];
+        let said = with(&one, std::slice::from_ref(&other));
+        assert!(said.contains(want), "{f:?} beside {other:?}: {said}");
+    }
+    assert_eq!(said(&[Found::Purged]), "");
+    assert_eq!(settled(&[(id, 1, Found::Applied)], &all, &[id]), None);
+    let mut two = all.clone();
+    two.push(BatchView {
+        id: id + 1,
+        ..two[0].clone()
+    });
+    let found = [(id, 1, Found::Applied), (id + 1, 1, Found::NotApplied)];
+    let two = settled(&found, &two, &[]).unwrap();
+    assert!(two.contains("2 switches"), "{two}");
 }
 
 /// Undo is offered for the last switch; one before it that isn't on the disk is told all the same.
@@ -929,11 +1128,11 @@ fn an_older_open_switch_is_told_too() {
     p.switching.look(&p.ctx);
     p.until(Switching::idle);
     assert_eq!(p.switching.said(), Some("something"));
-    // On the disk by now: nothing to say.
-    p.switching.said = None;
+    // On the disk by now.
     p.switching.look(&p.ctx);
     p.until(Switching::idle);
-    assert_eq!(p.switching.said(), None);
+    let held = "It is on the disk now and holds: switch off Chat.";
+    assert_eq!(p.switching.said(), Some(held));
 }
 
 /// Each open switch is told once, by the one sentence that is about it.
@@ -1010,6 +1209,7 @@ fn an_open_undo_that_hit_another_entry_is_said() {
         "{said}"
     );
     assert!(said.contains("evil.exe"), "{said}");
+    assert!(said.contains("couldn't be put on the disk"), "{said}");
 }
 
 /// Several at once are one sentence, so it stays in its column.

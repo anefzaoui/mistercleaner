@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::Context;
 use mcl_changes::{
-    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Outcome, Preview, Status,
+    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Found, Outcome, Preview, Status,
     StepView, UndoError,
 };
 
@@ -168,6 +168,9 @@ pub struct Switching {
     unclear: Option<String>,
     /// What came of the last order.
     said: Option<String>,
+    /// What came of an earlier switch that was open until this order: said after the order's own words,
+    /// as no later opening tells it again.
+    settled: Option<String>,
     /// The list is older than what was seen since.
     old: bool,
     /// An order failed under way: what stands is looked up again.
@@ -250,12 +253,14 @@ impl Switching {
             passed: Vec::new(),
             unclear: None,
             said: None,
+            settled: None,
             old: false,
             unsure: false,
         }
     }
 
-    /// Nothing is asked of the engine, so the buttons can be used.
+    /// Nothing is asked of the engine, so the buttons can be used. The last session may still be ending:
+    /// an order of that moment waits for it.
     pub fn idle(&self) -> bool {
         matches!(self.step, Step::Idle)
     }
@@ -468,7 +473,8 @@ impl Switching {
     fn end(&mut self, said: Option<String>) {
         self.session = None;
         self.step = Step::Idle;
-        self.said = said;
+        let all: Vec<String> = said.into_iter().chain(self.settled.take()).collect();
+        self.said = (!all.is_empty()).then(|| all.join(" "));
     }
 
     /// Takes in what the session told. True when something may have changed: the list is to be
@@ -508,12 +514,24 @@ impl Switching {
                 let undo = self.undo.as_ref().map(|(id, _)| *id);
                 let cut = batches.iter().rev().find(cut);
                 let looks = matches!(want, Want::Look);
+                // The switch that was cut is told by its own words, and the one to undo by its undo.
+                let mut told = recovery.interrupted.clone();
+                told.extend(match want {
+                    Want::Undo(id) => Some(id),
+                    _ => None,
+                });
+                let settled = settled(&recovery.found, &batches, &told);
+                self.old |= settled.is_some();
                 let stands =
                     still_open(cut.map(|b| b.id), undo, &open_ones(&batches, &self.passed));
                 let cut = cut.map(|b| was_cut(b, undo));
+                if !looks {
+                    self.settled = settled.clone();
+                }
                 self.order(want, &batches);
-                if looks && (cut.is_some() || self.said.is_none()) {
-                    let all: Vec<String> = cut.into_iter().chain(stands).collect();
+                // What was said before of a switch that is settled now holds no more.
+                if looks && (cut.is_some() || settled.is_some() || self.said.is_none()) {
+                    let all: Vec<String> = cut.into_iter().chain(settled).chain(stands).collect();
                     self.said = (!all.is_empty()).then(|| all.join(" "));
                 }
             }
@@ -541,7 +559,10 @@ impl Switching {
                     self.passed.push(id);
                 }
                 self.undo = last(&batches, &self.passed);
-                self.end(Some(undone(&all, &names)));
+                let steps = batches.iter().filter(|b| b.id == id);
+                let steps = steps.flat_map(|b| b.steps.values());
+                let open: Vec<u32> = steps.filter(|s| unsettled(s)).map(|s| s.seq).collect();
+                self.end(Some(undone(&all, &open, &names)));
             }
             (News::Failed(f), Step::Opening(want)) => {
                 self.unclear = Some(not_looked_up(&f));
@@ -773,6 +794,50 @@ fn still_open(cut: Option<u64>, undo: Option<u64>, open: &[(u64, &str)]) -> Vec<
     said
 }
 
+/// What is said of the switches, and undos, that Windows couldn't put on the disk before and that the
+/// engine settled as it opened, but for those `told` otherwise. It `found` each only this once. A whole
+/// switch is spoken of only when all its entries stand so, also those that were settled before.
+fn settled(found: &[(u64, u32, Found)], batches: &[BatchView], told: &[u64]) -> Option<String> {
+    let ours = batches.iter().filter(|b| !told.contains(&b.id));
+    let ours = ours.filter_map(|b| {
+        let steps = found
+            .iter()
+            .filter(|(id, _, f)| *id == b.id && *f != Found::Purged);
+        let steps: Vec<&Found> = steps.map(|(_, _, f)| f).collect();
+        let what = b.title.strip_prefix(TITLE)?;
+        (!steps.is_empty()).then_some((what, steps, b))
+    });
+    let ours: Vec<_> = ours.collect();
+    let (what, steps, batch) = match ours.as_slice() {
+        [] => return None,
+        [(what, steps, batch)] => (cut_short(what), steps, batch),
+        all => {
+            return Some(format!(
+                "Windows couldn't put {} switches, or their undos, on the disk at first. It is known now which hold: look at the list.",
+                all.len()
+            ));
+        }
+    };
+    let stand = |fits: fn(&Status) -> bool| batch.steps.values().all(|s| fits(&s.status));
+    let on = stand(|s| *s == Status::Done);
+    // Undone, or never made: either way the record is the one from before.
+    let off = stand(|s| matches!(s, Status::Undone | Status::Failed { partial: false }));
+    let all = |f: Found| steps.iter().all(|s| **s == f);
+    Some(if on && all(Found::Applied) {
+        format!("It is on the disk now and holds: {what}.")
+    } else if off && all(Found::Undone) {
+        format!("Its undo is on the disk now and holds: {what}.")
+    } else if off && all(Found::NotApplied) {
+        // Taken back by a restart, or never written: nobody knows which.
+        format!("This switch doesn't hold, the record is as it was before it: {what}.")
+    } else if on && all(Found::NotUndone) {
+        format!("Its undo didn't hold, so this switch stands: {what}.")
+    } else {
+        // Something else wrote it, it couldn't be read, or its entries don't stand alike.
+        format!("This switch, or its undo, may not hold as it was made: {what}. Look at the list.")
+    })
+}
+
 /// A switch's name as it fits beside the list.
 fn cut_short(what: &str) -> String {
     const MOST: usize = 60;
@@ -788,8 +853,14 @@ fn was_cut(batch: &BatchView, undo: Option<u64>) -> String {
     let unknown = |s: &StepView| matches!(s.status, Status::Unknown(_));
     let unknown = batch.steps.values().any(unknown);
     let mut said = vec![CUT];
-    if stands {
+    // Written, or cut before that: only the disk could tell, and it said no.
+    let made = |s: &StepView| s.status == Status::Done || s.status == PARTLY;
+    if stands && batch.steps.values().any(made) {
         said.push("What it had already switched can be undone.");
+    } else if stands {
+        said.push(
+            "It may have switched something: look at the list. Undo puts the old record back.",
+        );
     }
     if unknown {
         said.push(
@@ -921,7 +992,8 @@ fn last(batches: &[BatchView], passed: &[u64]) -> Option<(u64, String)> {
     batches.iter().rev().filter(stands).find_map(ours)
 }
 
-fn undone(all: &[(u32, Undid)], names: &Names) -> String {
+/// What came of an undo. `open`: the changes whose undo Windows couldn't put on the disk.
+fn undone(all: &[(u32, Undid)], open: &[u32], names: &Names) -> String {
     let mut said = match all.iter().filter(|(_, u)| *u == Undid::Done).count() {
         0 => Vec::new(),
         1 => vec!["Undone: the entry is as it was.".to_string()],
@@ -963,12 +1035,10 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
             Undid::Failed(why) => format!("{name}: not undone: {why}."),
         });
     }
-    let open = |(_, u): &&(u32, Undid)| matches!(u, Undid::Failed(UndoError::NotOnDisk(_)));
-    let open: Vec<u32> = all.iter().filter(open).map(|(n, _)| *n).collect();
     if !open.is_empty() {
         said.push(format!(
             "{}: Windows' old record is back, but couldn't be put on the disk: a restart may bring the switch back. Undo tries again.",
-            some(&open, names)
+            some(open, names)
         ));
     }
     said.join(" ")
