@@ -29,6 +29,10 @@ pub const NOTHING_SELECTED: &str = "Select an entry to switch it on or off.";
 const BUSY: &str = "Another page of Mister Cleaner is at work. This goes on by itself after it.";
 const CUT: &str = "Mister Cleaner was stopped in the middle of the last switch.";
 const NO_SWITCH: &str = "There is no switch to undo.";
+const OPEN: &str = "It isn't known yet whether the last switch, or its undo, will hold: Windows couldn't put it on the disk, so a restart may take it back. Look at the list. Undo puts the old record back.";
+/// The same after [`was_cut`]'s words, which have said the rest: both have to fit beside the list.
+const CUT_OPEN: &str = "Windows couldn't put it on the disk, so a restart may take it back.";
+const NOTHING_LEFT: &str = "There is nothing left to undo of the last switch. Look at the list.";
 const KEPT: &str = "Only Windows' record of whether an entry is on is written, as Task Manager does. The entry itself isn't touched. Undo puts the old record back.";
 const STAY: &str = "These stay as they are:";
 const CHANGED: &str =
@@ -350,6 +354,12 @@ impl Switching {
         }
     }
 
+    /// For a picture: what is said when Windows couldn't put the switch of `e` on the disk.
+    pub fn made_up_open(&mut self, e: &Entry) {
+        self.undo = Some((0, format!("switch off {}", e.name)));
+        self.said = Some(may_be(&e.name, "off", false));
+    }
+
     /// Looks up what can be undone, once the page opens.
     pub fn look(&mut self, ctx: &Context) {
         if self.idle() && self.closed.is_none() {
@@ -496,11 +506,15 @@ impl Switching {
                     recovery.interrupted.contains(&b.id) && b.title.starts_with(TITLE)
                 };
                 let undo = self.undo.as_ref().map(|(id, _)| *id);
-                let cut = batches.iter().rev().find(cut).map(|b| was_cut(b, undo));
+                let cut = batches.iter().rev().find(cut);
                 let looks = matches!(want, Want::Look);
+                let stands =
+                    still_open(cut.map(|b| b.id), undo, &open_ones(&batches, &self.passed));
+                let cut = cut.map(|b| was_cut(b, undo));
                 self.order(want, &batches);
-                if looks && cut.is_some() {
-                    self.said = cut;
+                if looks && (cut.is_some() || self.said.is_none()) {
+                    let all: Vec<String> = cut.into_iter().chain(stands).collect();
+                    self.said = (!all.is_empty()).then(|| all.join(" "));
                 }
             }
             (News::Looked(now), Step::Looking(wanted)) => self.looked(now, wanted),
@@ -555,6 +569,11 @@ impl Switching {
             Want::Undo(id) => {
                 let batch = batches.iter().find(|b| b.id == id);
                 let steps = batch.map(own_changes::standing).unwrap_or_default();
+                // Its last undo reached the disk only now, as the engine opened.
+                if steps.is_empty() {
+                    self.old = true;
+                    return self.end(Some(NOTHING_LEFT.into()));
+                }
                 let changes = steps.iter().map(|(_, c)| c.clone()).collect();
                 (changes, Step::LookingBack(id, steps))
             }
@@ -713,6 +732,56 @@ fn stale(changed: &[(u32, Now)], names: &Names) -> String {
     said.join(" ")
 }
 
+/// Windows couldn't put the change, or its undo, on the disk, not even as the engine opened again.
+fn unsettled(s: &StepView) -> bool {
+    matches!(s.status, Status::Pending | Status::Undoing)
+}
+
+/// Startup's switches that Windows couldn't put on the disk, but for those in `passed`: something
+/// else has written over them since.
+fn open_ones<'a>(batches: &'a [BatchView], passed: &[u64]) -> Vec<(u64, &'a str)> {
+    let ours = batches.iter().filter(|b| !passed.contains(&b.id));
+    let open = ours.filter(|b| b.steps.values().any(unsettled));
+    open.filter_map(|b| Some((b.id, b.title.strip_prefix(TITLE)?)))
+        .collect()
+}
+
+/// What is said as the page opens of every one of the [`open_ones`]:
+/// the one that is told anyway (it was `cut`, else Undo takes it back: `undo`), and the others.
+fn still_open(cut: Option<u64>, undo: Option<u64>, open: &[(u64, &str)]) -> Vec<String> {
+    let told = cut.or(undo);
+    let mut said = Vec::new();
+    if open.iter().any(|(id, _)| Some(*id) == told) {
+        said.push(if cut.is_some() { CUT_OPEN } else { OPEN }.to_string());
+    }
+    let others: Vec<&str> = open
+        .iter()
+        .filter(|(id, _)| Some(*id) != told)
+        .map(|(_, what)| *what)
+        .collect();
+    match others.as_slice() {
+        [] => {}
+        [what] => said.push(format!(
+            "Another switch, or its undo, may not hold after a restart: {}.",
+            cut_short(what)
+        )),
+        all => said.push(format!(
+            "{} other switches, or their undos, may not hold after a restart.",
+            all.len()
+        )),
+    }
+    said
+}
+
+/// A switch's name as it fits beside the list.
+fn cut_short(what: &str) -> String {
+    const MOST: usize = 60;
+    match what.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", what[..at].trim_end()),
+        None => what.into(),
+    }
+}
+
 /// What is said of a switch that Mister Cleaner's end cut. `undo`: the switch that Undo takes back.
 fn was_cut(batch: &BatchView, undo: Option<u64>) -> String {
     let stands = undo == Some(batch.id);
@@ -742,6 +811,26 @@ fn became(now: &Now) -> &'static str {
     }
 }
 
+/// One entry by its name, several by how many they are.
+fn some(which: &[u32], names: &Names) -> String {
+    match which {
+        [one] => name(names, *one).to_string(),
+        all => format!("{} entries", all.len()),
+    }
+}
+
+/// Windows couldn't put the switch of `who`, one entry or `several`, on the disk.
+fn may_be(who: &str, state: &str, several: bool) -> String {
+    let (its, one) = if several {
+        ("their records", "the old ones")
+    } else {
+        ("its record", "the old one")
+    };
+    format!(
+        "{who} may be switched {state} or not: Windows couldn't put {its} on the disk, so a restart may bring {one} back. Look at the list again with F5. Undo puts {one} back."
+    )
+}
+
 /// What came of a switch. An entry is said to be switched only when its record, read again as
 /// Windows reads it, says so. `partly`: the changes that failed and left something behind.
 fn ran(
@@ -762,7 +851,7 @@ fn ran(
         .map(|(n, _)| *n)
         .collect();
     match good.as_slice() {
-        [] if report.done.is_empty() && partly.is_empty() => {
+        [] if report.done.is_empty() && report.unknown.is_empty() && partly.is_empty() => {
             said.push("Nothing was changed.".into())
         }
         [] => {}
@@ -779,11 +868,22 @@ fn ran(
             After::TakenBack(now) => {
                 format!("{name} {}, so its switch was taken back.", became(now))
             }
+            After::Unsettled => continue,
+            After::Left(now, UndoError::NotOnDisk(_)) => format!(
+                "{name} {}, so its switch was taken back, but Windows couldn't put that on the disk: a restart may bring the switch back. Undo tries again.",
+                became(now)
+            ),
             After::Left(now, why) => format!(
                 "{name} {}, and its switch couldn't be taken back ({why}). Look at what it starts now.",
                 became(now)
             ),
         });
+    }
+    // One sentence for all: what the disk doesn't take is all in one file.
+    let open = |(_, a): &&(u32, After)| *a == After::Unsettled;
+    let open: Vec<u32> = after.iter().filter(open).map(|(n, _)| *n).collect();
+    if !open.is_empty() {
+        said.push(may_be(&some(&open, names), state, open.len() > 1));
     }
     for n in partly {
         said.push(format!(
@@ -859,8 +959,17 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
             Undid::Failed(UndoError::Drifted(_) | UndoError::Conflict { .. }) => {
                 format!("{name} was switched by something else since, so it stays as it is now.")
             }
+            Undid::Failed(UndoError::NotOnDisk(_)) => continue,
             Undid::Failed(why) => format!("{name}: not undone: {why}."),
         });
+    }
+    let open = |(_, u): &&(u32, Undid)| matches!(u, Undid::Failed(UndoError::NotOnDisk(_)));
+    let open: Vec<u32> = all.iter().filter(open).map(|(n, _)| *n).collect();
+    if !open.is_empty() {
+        said.push(format!(
+            "{}: Windows' old record is back, but couldn't be put on the disk: a restart may bring the switch back. Undo tries again.",
+            some(&open, names)
+        ));
     }
     said.join(" ")
 }

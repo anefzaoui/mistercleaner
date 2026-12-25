@@ -106,6 +106,26 @@ fn the_reason_for_the_buttons_shows_whole() {
     }
 }
 
+/// The longest of the ordinary answers ends above the button at the column's end.
+#[test]
+fn an_open_switch_is_said_whole() {
+    let (ctx, mut st) = shown("open");
+    let said = st.switching.said().expect("something is said").to_string();
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]).join(" ");
+    assert!(drawn.contains(&said), "{drawn}");
+    assert!(said.contains("may be switched off or not"), "{said}");
+    let words = format!(
+        "{said} Undo takes back: {}.",
+        st.switching.undoable().unwrap()
+    );
+    let mut lines = 0;
+    let mut out = ctx.run_ui(RawInput::default(), |ui| {
+        lines = crate::pages::table::wrap(ui, &words, 117.0).len();
+    });
+    out.textures_delta.clear();
+    assert!(260.0 + 14.0 * lines as f32 <= 584.0, "{lines} lines");
+}
+
 /// A new reading: an entry keeps its number and what was known of it; a changed command
 /// doesn't; one that went is gone.
 #[test]
