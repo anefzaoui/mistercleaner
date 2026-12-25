@@ -922,7 +922,7 @@ struct Delivered {
     closed: bool,
 }
 
-/// Hand-over ids remembered: far more than are sent again within a sender's wait (25 s).
+/// Hand-over ids remembered: far more than are sent again within a sender's wait (35 s).
 const REMEMBERED: usize = 4096;
 
 impl Delivered {

@@ -13,7 +13,7 @@ use crate::nav;
 /// (the winner opens its channel within it), or waits for a copy that is ending to let go of the
 /// lock. Longer than the slowest end (a disk that holds its writes): a launch that gave up before
 /// it would leave the person with no window at all.
-const HANDOVER_WAIT: Duration = Duration::from_secs(25);
+const HANDOVER_WAIT: Duration = Duration::from_secs(35);
 
 /// Between two attempts.
 const RETRY: Duration = Duration::from_millis(100);
@@ -526,12 +526,13 @@ mod tests {
     }
 
     /// Its end is over before the next one gives up, however slow the disk (#352): the settings
-    /// and a change at work while the window closes, the settings again once it is gone, then the
-    /// log's last lines.
+    /// and a change at work while the window closes, the crash monitor's answer to the goodbye and
+    /// the settings again once it is gone, then the log's last lines.
     #[test]
     fn a_new_start_waits_longer_than_the_slowest_end() {
         let end = mcl_settings::CLOSING
             + crate::app::OWN_CHANGES_AT_THE_END
+            + mcl_crash::loopback::PING_WITHIN
             + crate::prefs::AFTER_THE_WINDOW
             + crate::startup::LOG_AT_THE_END;
         let spare = Duration::from_secs(2);

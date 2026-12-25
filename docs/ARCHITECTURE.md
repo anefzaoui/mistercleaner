@@ -183,7 +183,7 @@ first step out, for comparison, `update` starts as an administrator's copy witho
 and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
 
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
-again for 25 s, longer than the slowest end: a starting copy takes its command once it listens, and
+again for 35 s, longer than the slowest end: a starting copy takes its command once it listens, and
 an ending one, which answers `gone` once its window has closed, leaves it the lock, so closing the
 window and starting the app again at once still leaves one copy. A launch still turned away after
 that (a copy that holds the lock but doesn't take commands) ends, and says why in `logs\launch.log`
