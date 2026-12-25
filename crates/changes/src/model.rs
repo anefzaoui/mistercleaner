@@ -264,6 +264,20 @@ pub struct RegTree {
 }
 
 impl RegTree {
+    /// The subkey of this name, whatever its case.
+    pub fn subkey(&self, name: &str) -> Option<&RegTree> {
+        self.subkeys.iter().find(|s| fold(&s.name) == fold(name))
+    }
+
+    /// Whether `now` holds just the key's own values, in any order.
+    pub fn same_values(&self, now: &[NamedValue]) -> bool {
+        self.values.len() == now.len()
+            && now.iter().all(|v| {
+                let same = |s: &&NamedValue| fold(&s.name) == fold(&v.name);
+                self.values.iter().find(same).map(|s| &s.value) == Some(&v.value)
+            })
+    }
+
     /// Values and keys in the tree, this key included.
     pub fn counts(&self) -> (usize, usize) {
         self.subkeys
@@ -489,7 +503,9 @@ pub enum Change {
     DeleteKey { key: RegKey },
     /// Move a file or folder (by its exact path) to the holding area. It is deleted for good only
     /// when the holding area is purged. With a `root`, the path must be inside that folder
-    /// (checked by file identity when previewed and again when made).
+    /// (checked by file identity when previewed and again when made). Of a folder only its own identity
+    /// and write time are compared: a file that another program puts deeper in it after the preview
+    /// goes along, and comes back with the undo.
     Remove {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -555,6 +571,8 @@ pub enum BatchKind {
     Clean,
     Tweak,
     Uninstall,
+    /// Entries the Registry page repaired: their undo stays until the person deletes it.
+    Registry,
     /// Not said.
     #[default]
     Other,

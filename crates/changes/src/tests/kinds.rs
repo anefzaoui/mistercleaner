@@ -493,6 +493,46 @@ fn a_key_that_cant_come_back_exactly_is_left_alone() {
     assert!(!env.fake.key_exists(&other));
 }
 
+/// An administrator's installer makes keys in the account's own registry that belong to the
+/// Administrators: the account may remove them and couldn't make them again. Such a key is left, one
+/// with such a part too, and the batch goes on.
+#[test]
+fn a_key_that_couldnt_be_made_again_is_left_alone() {
+    const ADMINS: &str = "S-1-5-32-544";
+    let env = Env::new();
+    env.fake.cant_give(ADMINS);
+    let [whole, part, other] = [r"Software\Whole", r"Software\Part", r"Software\Other"].map(hkcu);
+    let mine = format!("O:{}D:(A;CI;KA;;;{ADMINS})", crate::fake::SID);
+    let theirs = format!("O:{ADMINS}G:{ADMINS}D:(A;CI;KA;;;{ADMINS})");
+    for key in [&whole, &part, &other] {
+        let sub = key.child("Sub");
+        env.fake.put_value(&sub, "v", RegValue::dword(1));
+        for k in [key, &sub] {
+            env.fake.set_key_security(k, &mine);
+        }
+    }
+    env.fake.set_key_security(&whole, &theirs);
+    env.fake.set_key_security(&part.child("Sub"), &theirs);
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    let delete = |key: &RegKey| Change::DeleteKey { key: key.clone() };
+    let report = run(
+        &mut engine,
+        vec![delete(&whole), delete(&part), delete(&other)],
+    );
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![3], "{report:?}");
+    assert_eq!(report.skipped.len(), 2);
+    for (_, why) in &report.skipped {
+        assert!(why.contains("couldn't be made again"), "{why}");
+    }
+    assert!(env.fake.key_exists(&whole.child("Sub")));
+    assert!(env.fake.key_exists(&part.child("Sub")));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}
+
 /// A key's class and a volatile subkey come back as they were.
 #[test]
 fn a_keys_class_and_volatility_come_back() {

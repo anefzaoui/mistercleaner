@@ -10,6 +10,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::*;
 use mcl_changes::{EntryKind, OnDisk, Taken};
+use mcl_cleaners::sets::{HEAD, Head, starts_like_a_database};
 
 /// How a file is opened alone: no sharing at all, so the open fails when anyone has it open,
 /// whatever they share, and never waiting for a program that holds a lock on it (an oplock).
@@ -457,6 +458,26 @@ pub(super) fn look(path: &Path) -> SysResult<Option<OnDisk>> {
     }
 }
 
+/// Refuses a file that starts like a database, and one of which that can't be told.
+pub(super) fn no_database(head: Head) -> SysResult<()> {
+    match head {
+        Head::Bytes(b) if !starts_like_a_database(&b) => Ok(()),
+        Head::Bytes(_) => Err(changed("it starts like a database")),
+        _ => Err(SysError::new(
+            ErrorKind::Other,
+            "its first bytes couldn't be read",
+        )),
+    }
+}
+
+/// How the file open as `h` starts. Nothing was read from it yet: a file starts at its first byte.
+fn head(h: &OwnedHandle) -> Head {
+    match h.try_clone() {
+        Ok(h) => crate::cleaning::contents::first_bytes(std::fs::File::from(h), HEAD),
+        Err(_) => Head::Unreadable,
+    }
+}
+
 /// [`System::take_file`]. From the open to the end of the function nobody else can open the file:
 /// the folders and the lock are made ready before. (Its real path is compared while it is open:
 /// that is what the comparison is about.)
@@ -467,6 +488,7 @@ pub(super) fn take_file(
     security: Option<&str>,
     into: FileId,
     lock: Option<&str>,
+    database: bool,
 ) -> SysResult<Taken> {
     let _exposed = Exposed::now();
     let (from, to) = (Parts::of(from)?, Parts::of(to)?);
@@ -509,6 +531,9 @@ pub(super) fn take_file(
             && file_sddl(&h)? != own
         {
             return Err(changed("its security changed"));
+        }
+        if !database {
+            no_database(head(&h))?;
         }
         let streams = streams_alone(&h, &home, name)?;
         rename_into(&h, &folder, new_name)?;
