@@ -127,6 +127,33 @@ sys.exit("needs other.dll" if Path(sys.argv[1]).read_text() == "exe" else 0)
             self.assertIn("the check of the libraries x64 needs from the start failed", said)
             self.assertFalse((self.out / "zips").exists())
 
+    def test_a_path_into_the_build_s_or_cargo_s_folder_gives_no_zip(self):
+        """Also where they lie outside the user's folder and the checkout: the packing's own check, on
+        a program that holds one."""
+        shutil.copy(HERE / "private_paths.py", self.repo / "tools/release/private_paths.py")
+        self.write("tools/release/pack.py", """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+import private_paths
+out = Path(sys.argv[sys.argv.index("--out") + 1])
+if "--sums" not in sys.argv:
+    ours = {"a build folder": private_paths.of_this_computer().get("a build folder", [])}
+    exe = Path(sys.argv[sys.argv.index("--exe") + 1]).read_bytes()
+    if hits := [h for h in private_paths.found(exe, ours) if h[0] in ours]:
+        sys.exit(f"holds {hits[0][0]}")
+    out.mkdir(parents=True, exist_ok=True)
+    print("PACKED")
+""")
+        moved = self.tmp / "cargo of mine"
+        with mock.patch.dict("os.environ", {"CARGO_HOME": str(moved)}):
+            for folder, packed in ((r"$env:CARGO_TARGET_DIR", False), (r"$env:CARGO_HOME", False), ("cargo", True)):
+                shutil.rmtree(self.out, ignore_errors=True)
+                self.build(f'[IO.File]::WriteAllText("$to\\mistercleaner.exe", "x{folder}\\a.rs")')
+                code, said = self.run_it()
+                self.assertEqual((code == 0, "PACKED" in said), (packed, packed), said)
+                self.assertEqual("holds a build folder" in said, not packed, said)
+
     def test_no_zip_lies_there_when_the_sums_fail(self):
         self.write("tools/release/pack.py", """
 import sys
