@@ -203,7 +203,8 @@ Two things to settle before the machine starts, or the run is lost:
   own architecture, in the machine's system folder. Mesa's `opengl32.dll` takes the place of
   Windows' own there (as administrator: `takeown /f <file> /a`, `icacls <file> /grant
   *S-1-5-32-544:F`, rename it, copy Mesa's two files in). Going back to `clean` undoes it. Only
-  in a test machine, never on a PC. It is test equipment, no part of Mister Cleaner: name it in
+  in a test machine, never on a PC. A debug or `dev` build takes them from any folder instead,
+  named by its full path in `MCL_OPENGL`; the log says which one the window draws with. It is test equipment, no part of Mister Cleaner: name it in
   `Verified:`.
 
 ## 5. Say what was and wasn't verified
