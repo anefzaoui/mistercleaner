@@ -221,6 +221,9 @@ class Packing(unittest.TestCase):
             text = file.read_text("utf-8")
             for path in re.findall(r'include_(?:str|bytes)!\(\s*(?:concat!\(\s*)?"([^"]+)"', text):
                 full = (file.parent / path).resolve().relative_to(pack.ROOT).as_posix() + "/"
+                # A test that reads the app's own source.
+                if path.endswith(".rs"):
+                    continue
                 places.add(full)
         self.assertGreater(len(places), 5)
         for place in places:
