@@ -29,6 +29,8 @@ pub struct FakePc {
     pub only_32_bit: bool,
     /// Keys that went while a test ran.
     gone: RefCell<Vec<(Hive, String)>>,
+    /// Keys that can't be read at the moment.
+    locked: RefCell<Vec<(Hive, String)>>,
     asked: RefCell<Vec<PathBuf>>,
     opened: RefCell<Vec<PathBuf>>,
 }
@@ -187,6 +189,21 @@ impl FakePc {
         self.gone.borrow_mut().push((hive, key.into()));
     }
 
+    /// A key that went is there again.
+    pub fn restore(&self, hive: Hive, key: &str) {
+        let mut gone = self.gone.borrow_mut();
+        gone.retain(|(h, k)| *h != hive || k != key);
+    }
+
+    /// From now on (or no longer) the key can't be read.
+    pub fn lock(&self, hive: Hive, key: &str, locked: bool) {
+        let mut all = self.locked.borrow_mut();
+        all.retain(|(h, k)| *h != hive || k != key);
+        if locked {
+            all.push((hive, key.into()));
+        }
+    }
+
     /// A key that is listed, and that nothing is found by its name.
     pub fn unopened_key(mut self, hive: Hive, key: &str) -> FakePc {
         self.unopened.push((hive, key.into()));
@@ -285,7 +302,9 @@ impl Reader for FakePc {
         if self.gone.borrow().contains(&(hive, key.into())) {
             return Ok(Vec::new());
         }
-        if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
+        let locked = self.locked.borrow();
+        let mut refused = self.refused.iter().chain(locked.iter());
+        if refused.any(|(h, k)| *h == hive && k == key) {
             return Err("access denied".into());
         }
         let here = |(h, k, _): &&(Hive, String, Raw)| *h == hive && k.eq_ignore_ascii_case(key);
