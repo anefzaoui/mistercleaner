@@ -53,6 +53,14 @@ This is the build for other people, on every Windows from 7 on. A plain `cargo b
 passing on: it takes the C runtime of the computer it runs on, which another one may not have.
 `tools/release/start_libraries.py` refuses such a program.
 
+A program keeps the paths of its sources, to say where it crashed. For a program other people get,
+`-ToShare` before cargo's command takes this computer's folders out of them, from an empty target
+folder; then `python -I tools/release/private_paths.py <the program>` says whether any is left:
+
+```
+tools\win7\cargo.ps1 -Arch x64 -ToShare build --release --locked -p mcl-app
+```
+
 ### The import check
 
 A program that imports a function Windows 7 doesn't have doesn't start there ("The procedure entry
