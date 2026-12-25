@@ -5,7 +5,7 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). No act is open in a release yet (`abilities.rs`); debug and `dev` builds switch a startup entry with it in a test machine (`own_changes/door.rs`) |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
@@ -156,6 +156,32 @@ and its channel: another launch brings the message forward (or gets it again, wh
 closing), `/exit` closes it. The program then ends with exit code 1. A test copy
 (`MCL_NO_FOREGROUND=1`), and a copy started where nobody sees a window (by a service), only log it.
 
+Every start begins with `win32/first.rs`, before the command line is read: a library that is asked
+for by its name alone after that is looked for in Windows' folder only. A library this doesn't
+cover on Windows 7 (`UNHEEDING`) is loaded ahead, by its full path. If that fails, a copy with
+administrator rights ends (the app says so, a helper only fails) and one without them goes on (the
+app logs it, a helper writes nothing); a Windows that hasn't got the library is no failure. Windows
+loads the few the program needs from the start before any line of ours, so they are kept few: the
+others are loaded at their first use, by their full path (`build.rs`, `LATE`). The linker makes one
+table of a library's first uses only when all its import libraries spell its name alike, so
+Microsoft's are copied with ours (`one_spelling` there); `tests/late/mod.rs` and
+`tools/release/start_libraries.py` check each first use of a finished program, 32-bit and 64-bit.
+That copying accepts only a library built up as it knows them, so that one spelling is sure: with a
+Windows SDK it doesn't know, the build stops and says which library, what it expected and found and
+the SDK's version. That is this check, not a mistake in your setup: please report the message.
+`tests/start.rs` has the list of the few and fails when a dependency adds one, or when the Windows it
+runs on passes a function on to a library outside it. A library loaded by a full path of its own, as a graphics driver or another program's part in
+ours is, comes from where that path says. The window draws with Windows' own OpenGL
+(`NativeOptions::wgl_only`), loaded before the window is made; if it can't be, the message about
+graphics comes instead. A Windows 7 without update KB2533623 can't limit names to its folder: a copy
+without administrator rights then only leaves the working folder out and loads ahead the libraries
+known to be asked for by name (`BY_NAME`), and one with them doesn't go on. That is decided right
+after the first step, before the command line, the log or anything else: the app says it in a plain
+message, a helper fails. This is for this program and its helpers, which are runs of it; another
+program started from here looks for its libraries as it always does. `MCL_FIRST_STEP=off` leaves the
+first step out, for comparison, `update` starts as an administrator's copy without the update does,
+and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
+
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
 again for 10 s: a starting copy takes its command once it listens, and an ending one, which
 answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
@@ -187,8 +213,11 @@ dump: when it crashes, panics or its window stops answering, it asks, and the mo
 minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's process only. The
 two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
 standard input, the monitor says its port over its standard output (both pipes only the two
-hold), and each connection proves both sides with that key before anything else is said. The
-standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+hold), and each connection proves both sides with that key before anything else is said. Each ping
+and each dump has a number that its answer gives back, so the late answer of one that was given up is
+taken for no other's (#269). The
+standard input carries nothing else but the session's end (below), and it also tells the monitor the app
+has ended: Windows closes it however the app ends.
 The monitor's standard error is always the null device: it never inherits the app's, which can be
 no open handle (in a windowed program started from a command prompt on Windows 7), and then the
 monitor wouldn't start.
@@ -198,7 +227,12 @@ read a word from it (what it sent can be lost with it): the monitor makes that r
 app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
 Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
 can be in it. Windows ending the session is told to the monitor first of all, also when it is
-connected only after that. The monitor holds the app's process open once it has read the
+connected only after that. The window waits for its answer 1 s at most then (`AT_SESSION_END`), and not
+again for a monitor that didn't answer: Windows gives a window five seconds for its question before the
+end and five for the end itself, and the settings are saved in them too. The word also
+goes over the monitor's standard input (`protocol.rs` `pipe`). What was sent over the connection is lost
+when Windows ends the app before the monitor has read it, but a pipe keeps it, so a monitor that hears it
+late still makes no report. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
@@ -671,7 +705,9 @@ The app's own files:
 | `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
+| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
 | `metrics.rs` | every measured size and position of the window's frame |
+| `fit.rs` | a small screen: the window put inside its free space, and how much smaller the pages are drawn where they wouldn't fit |
 | `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
@@ -686,8 +722,12 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
+| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry today; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it. Whether this is one says `win32.rs`'s `in_a_virtual_machine`, from the maker and the model in the firmware's own table: the registry's copy of them is empty on Windows 7 there |
+| `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once |
+| `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
+| `win32/first.rs` | part of `win32.rs`'s module, in a file of its own: the first step of every start, where Windows' libraries are taken from, and its tests |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
@@ -839,7 +879,7 @@ page must not promise free space for what is only held: it comes with the purge.
 that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
 gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
 its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
-opens a file only when it has a side file's name beside it, lies beside ESE logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+opens every file that is long enough to start like a database, and never one that is only in the cloud.
 A file that has a side file's name beside it and doesn't start like a database may still be one
 (encrypted, or empty): if all of them are listed they go together, else all stay. Where the main
 file can't be read or is only in the cloud, all stay, and so does a file by itself that can't be
@@ -869,8 +909,8 @@ Where a lock file can't tell, the set stays:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
   profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
-  theirs count too. It stays when one of those has no `parent.lock` or is a network path
-  (`\\server\...`), or when `profiles.ini` can't be read or understood.
+  theirs count too. It stays when one of those has no `parent.lock`, is a network path
+  (`\\server\...`) or has a `..`, or when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -893,6 +933,73 @@ the set. For SQLite these are `-wal`, `-shm`, `-journal`, `-mj*` and a folder `1
 `1.sqlite`, for a hive its logs, for LevelDB another of its files, for IndexedDB, `Service Worker` and a
 website's folder in Firefox any file in them, the `.blob` folder's too. A `.log` beside a database that
 is no hive is another program's and keeps nothing.
+
+**What has become a database** (planned, with the engine's side of Run Cleaner). A single file, or a
+browser's file that is no database, may have changed since it was sorted. So right before its move its first bytes are read once more, from the file that is about
+to move (`starts_like_a_database`). If they are a database's, or can't be read, the file stays.
+
+**The plan** (the app's `cleaning/plan.rs`) turns what Analyze listed for the ticked items into the
+engine's changes, and changes nothing itself. In this order: files, item by item and a set's next to
+each other; folders, the deepest first; registry values; keys. A change's number is its place. A set is
+handed over with its first and last number, its lock files, and where and how to look for what came
+later. The rest is decided there:
+
+- An item's own exclusions count for its own files; the person's count for all. A file nobody listed
+  that belongs to a listed database is asked about the exclusions and the age limit of the items that
+  take something in its folder, and whether it is Mister Cleaner's own.
+- What an item of an open program lists stays, also when another ticked item lists it.
+- An item nobody has read, or whose exclusions can't be placed, takes nothing, and the plan says so.
+- A folder or key that holds something known to stay stays. A value or key inside a key that goes
+  isn't told again: the engine would refuse the second change to the same place.
+- A list that Analyze didn't finish gives a plan that says so (`cut_short`); a cancelled one gives none.
+- A plan has at most 50,000 files and folders, fewer when the engine has less room. A database that
+  doesn't fit waits whole, and the plan counts what waits for the page.
+- **Databases stay for now** (`SETS_PROVEN` in the app's `abilities.rs`, the one switch), and with
+  them every file named like a part of one: `-wal`, `-journal`, `-shm`, a LevelDB log or table, a hive's
+  logs, also where an item lists it by itself or its database isn't there. Each says that reason and no
+  other: closing its browser changes nothing yet. So every file that is long enough is opened to read
+  how it starts, whatever its size. Undo, a crash or a file in
+  use could still part a database from its newest changes. The switch is turned on in the change that
+  makes the engine keep a set whole in all four cases: moved whole or not, in use, a crash, undo.
+- Before anything is looked at, `mcl_cleaners::reach` tells from an item's definitions how much of
+  its job a clean does meanwhile: nothing (all it names is in databases, or an edit inside a file), only
+  files beside its main job, all but some databases, or all. The first two can't be ticked and say why.
+  The main job of each item of the page that names a database is marked there; a test fails without a mark.
+- An item's age limit goes with each of its changes, as a moment (`Step::older_than`): a file made,
+  written, or changed in any way after it stays. The file system's own time counts too, as a file that
+  is moved keeps its other dates. In the temporary folder so does that of the topmost folder below the
+  item's own: what is in a folder that was moved there today is as old as before, and stays.
+  It is asked when the plan is made, once more after the plan has noted how a database's files are,
+  and has to be asked by the engine of what its preview saw and of the file it holds open for the move.
+- What is gone since Analyze, or is behind a link now, says so (`Why::Gone`).
+- The page's numbers of what goes come from the engine's preview, not from the plan: it can still refuse
+  a file.
+- Two names in a folder that differ only in large and small letters: nothing in that folder goes.
+- Where a folder or a link has taken a file's place before the plan is made, nothing goes. The engine
+  still has to refuse a folder where the plan has a file.
+- What Windows moves, replaces or deletes at its next start (`PendingFileRenameOperations` and its
+  second list, only read) stays: in the temporary folder with everything in the same folder there. When
+  the lists can't be read or understood, all of the temporary folder stays.
+- The plan has the person's own places only: files by the nearest folder that a variable names, the
+  registry by its hive. Windows' own, those that all accounts share and those that can't be told are
+  listed with the reason, are in no count of what goes and take no room.
+- Two items can list the same file. It counts for the first, and the plan names every ticked item that
+  would take it (`CleanPlan::takers`), so that what is lost is told for each.
+- A database in a folder that is kept in the cloud stays whole, and so does an empty folder there. Of
+  each file by itself the engine asks it; before it runs a plan, a file of a set that it refuses has
+  to keep the whole set.
+- Mister Cleaner's own places, those of other copies it met too, go to the engine, which refuses them
+  again right before each change (`CleanPlan::protected`).
+
+**The last look at a set** (the app's `cleaning/hold.rs`), right before its first file moves. Its lock
+files are opened so that no other program can open them, and held until the last file has moved; one
+that isn't there isn't made. Then all its files are opened the same way, held together, and compared
+with what the plan saw. Then the lock files that weren't there are looked for once more, and its folders
+for files that came since. A program that has one file open keeps all of them, also one that shares it
+and has only locked some of its bytes; so does a browser that was started meanwhile, a file that came
+later, and anything that can't be read. The files are let go at the end, as the engine opens each alone
+again; until the engine moves them by the handles they were held by, another program can open one in
+between, and the engine then finds it in use.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
@@ -962,7 +1069,7 @@ program's own `foo.dat`. Beside it are files that have its name and more after i
 and `.LOG2`, and `{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files
 hold changes that aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
 Where such files are beside a file that can't be read, it counts as a hive, and the set stays. A hive
-with none of them is a set of one, known when its size is a whole number of 512 bytes, as a hive's is.
+with none of them is a set of one, whatever its size.
 
 1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
    goes first, then the others: left without a hive, they hold changes to nothing. Going back is
@@ -1125,7 +1232,8 @@ two versions, so a tick counts only for what it was given to:
 | `on:` and a mark, and nobody has read the entry | not ticked |
 | `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
 | `on:` and a mark, and it loses something now | ticked while the mark is the same |
-| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| `on:nothing`, given while the entry did nothing | ticked once it does something, when it is safe; not ticked when it loses something |
+| anything, and the entry isn't built yet | not ticked, and it can't be; what is saved counts once it is built |
 | anything else | not ticked, also where the default is ticked |
 
 The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
@@ -1133,7 +1241,11 @@ person agreed to: whether something is lost, the sentence the page says, and eve
 of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
 itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
 see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
-that on the day our own code does its job.
+that on the day our own code does its job. Whether an item is built is asked in one place, `built` in
+`page.rs`: it goes by the rules of its definitions, and by `OWN_CODE`. Files and registry entries can be
+carried out; an edit inside a file can't yet (`Rule::not_built`). So an item is built by itself once a
+definition of files does its job, one that is only such edits isn't, and one that is partly such edits
+says which part is missing. The change that writes an edit takes its command out of `Rule::not_built`.
 
 What isn't used stays in the file: another word, an id of a newer version, an application that
 isn't on this PC. When the list itself can't be used, the bar above the page says so:

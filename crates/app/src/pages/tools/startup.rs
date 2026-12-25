@@ -1,5 +1,6 @@
 //! Tools > Startup (#22): what starts with Windows, in the reference's layout (docs/spec/startup.md).
-//! It only reads: the buttons that would change an entry are off until each has its exact undo.
+//! Enable and Disable switch the account's own entries ([`switching`]), with Undo; the rest is off
+//! until each has its exact undo.
 //!
 //! The list is read when the page opens, when the window is used again, and with F5, on a thread
 //! of its own ([`crate::tools::reading`]); what was listed stays until the new reading has it.
@@ -7,18 +8,25 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use egui::{Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, vec2};
 
+use super::parts::{self, Due};
 use crate::appicons::Known;
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::custom::px;
-use crate::pages::table::{self, Col, Rows, Table, px_rect, wrap};
-use crate::text::{self, Style, UI, UI_BOLD};
+use crate::pages::dialog::{self, Dialog, Plain, Pressed};
+use crate::pages::table::{self, Col, Rows, Table, px_rect};
+use crate::text::{self, UI};
 use crate::theme;
 use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
+use crate::tools::startup::switch::Cant;
 use crate::tools::startup::{Details, Entry, Listed};
+
+mod switching;
+
+use switching::Switching;
 
 const COLS: [Col; 5] = [
     Col::new("Enabled", 60.0),
@@ -38,7 +46,7 @@ const TABS: [(&str, f32, f32, &str); 4] = [
         "Scheduled Tasks",
         418.0,
         148.0,
-        "Scheduled tasks aren't listed yet. They come in a later version.",
+        "Scheduled tasks aren't listed or switched yet. They come in a later version.",
     ),
     (
         "Context Menu",
@@ -54,12 +62,8 @@ const TABS: [(&str, f32, f32, &str); 4] = [
     ),
 ];
 
-/// Why the buttons beside the list are off.
-const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now: changing an \
-                   entry comes once it can be undone exactly.";
-
-/// The line above the list.
-const STRIP: Style = Style { px: 12, ..UI };
+/// Why the other buttons beside the list are off.
+const OFF: &str = "Delete and Save aren't available yet.";
 
 struct Item {
     id: usize,
@@ -87,9 +91,14 @@ pub struct State {
     reading: Option<Reading<Listed, Details>>,
     /// How the last reading stands; none before the first.
     stands: Option<Stands>,
-    /// The last frame the page was drawn in, and whether the window had the focus in it.
-    seen: Option<u64>,
-    focused: bool,
+    due: Due,
+    /// The list is to be read again.
+    again: bool,
+    switching: Switching,
+    /// The last switch was looked up.
+    looked: bool,
+    /// Windows' version, asked once.
+    windows: Option<(u32, u32)>,
 }
 
 impl State {
@@ -147,12 +156,23 @@ impl State {
 
     /// Starts a reading when one is due, and takes in what the running one has told.
     fn update(&mut self, ui: &Ui) {
-        let frame = ui.ctx().cumulative_frame_nr();
-        let (focused, asked) = ui.input(|i| (i.focused, i.key_pressed(Key::F5)));
-        let opened = self.seen.is_none_or(|n| n + 1 < frame);
-        let back = focused && !self.focused;
-        (self.seen, self.focused) = (Some(frame), focused);
-        if (opened || back || asked) && self.reading.is_none() {
+        if !self.looked {
+            self.looked = true;
+            if demo::asked_for().is_none() && crate::own_changes::any() {
+                self.switching.look(ui.ctx());
+            }
+        }
+        let due = self.due.now(ui);
+        if due {
+            self.switching.look_again(ui.ctx());
+        }
+        // A reading under way began before the switch, and may have the old state.
+        if self.switching.update(ui.ctx()) {
+            self.again = true;
+            self.reading = None;
+        }
+        if (due || self.again) && self.reading.is_none() {
+            self.again = false;
             self.start(ui.ctx());
         }
         let Some(reading) = &mut self.reading else {
@@ -207,6 +227,12 @@ impl State {
                 listed.entries.clear();
                 stands = Stands::Failed;
             }
+            "ask" => self.switching.made_up(&listed.entries[0], true),
+            "switched" => {
+                listed.entries[0].on = Some(false);
+                self.switching.made_up(&listed.entries[0], false);
+            }
+            "closed" => self.switching.close(),
             "tasks" => self.tab = 1,
             "menu" => self.tab = 2,
             "services" => self.tab = 3,
@@ -410,43 +436,10 @@ impl Rows for State {
 /// Draws the page in the section's content area `r` (the sub-page list is drawn already).
 pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     st.update(ui);
-    let c = theme::get();
     let p = Place::new(r);
 
-    // The strip with the count, the lines around it, and the page under it.
-    let right = r.right();
-    px(
-        ui,
-        p.x(256.0),
-        p.y(60.0),
-        right - p.x(256.0),
-        35.0,
-        c.content_bg,
-    );
-    let page = Rect::from_min_max(p.at(257.0, 95.0), r.max);
-    px_rect(ui, page, c.page_bg);
-    px(
-        ui,
-        p.x(256.0),
-        p.y(94.0),
-        right - p.x(256.0),
-        1.0,
-        c.panel_border,
-    );
-    px(ui, p.x(256.0), p.y(60.0), 1.0, r.height(), c.panel_border);
-    let summary = st.summary();
-    label(
-        ui,
-        Id::unique("startup-summary"),
-        pos2(p.x(269.0), p.y(70.0)),
-        &summary,
-        STRIP,
-    );
-
     // The frame, the tabs in it and the table under them.
-    let frame = Rect::from_min_max(p.at(267.0, 103.0), pos2(p.right(869.0), p.bottom(617.0)));
-    px_rect(ui, frame, c.panel_border);
-    px_rect(ui, frame.shrink(1.0), c.content_bg);
+    let frame = parts::page(ui, r, "startup", &st.summary());
     let picked = tabs(ui, p, frame, &mut st.tab);
     let area = Rect::from_min_max(p.at(268.0, 141.0), frame.max - vec2(1.0, 1.0));
     let id = Id::unique("tools-startup");
@@ -473,53 +466,88 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
         st.table = own;
     } else {
         let at = area.min + vec2(12.0, 10.0);
-        label(ui, id.with("later"), at, TABS[st.tab].3, UI);
+        parts::label(ui, id.with("later"), at, TABS[st.tab].3, UI);
     }
 
-    // The buttons, all off, and why.
-    let x = p.right(879.0);
-    for (name, y) in [("Enable", 103.0), ("Disable", 141.0), ("Delete", 179.0)] {
-        off(
-            ui,
-            Rect::from_min_size(pos2(x, p.y(y)), vec2(119.0, 33.0)),
-            name,
-        );
-    }
-    for (i, line) in wrap(ui, OFF, 117.0).iter().enumerate() {
-        let at = pos2(x + 1.0, p.y(222.0 + 14.0 * i as f32));
-        text::draw(ui, at, line, UI, c.panel_dim, c.page_bg);
-    }
-    let save = Rect::from_min_size(pos2(x, p.bottom(584.0)), vec2(119.0, 33.0));
-    off(ui, save, "Save to text file...");
+    buttons(ui, r, st);
+    parts::off(ui, r, &[("Delete", 179.0)], OFF);
+    question(ui, st);
 }
 
-/// A line of text, for screen readers too.
-fn label(ui: &mut Ui, id: Id, at: egui::Pos2, s: &str, style: Style) {
-    let c = theme::get();
-    let r = text::draw(ui, at, s, style, c.panel_text, c.content_bg);
-    ui.interact(r, id, Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, s));
+/// Enable, Disable and Undo, and under them what there is to say.
+fn buttons(ui: &mut Ui, r: Rect, st: &mut State) {
+    let ids: Vec<usize> = st.items.iter().map(|i| i.id).collect();
+    // The other tabs have no list yet.
+    let selected = match st.tab {
+        0 => st.table.list.sel.ids_in(&ids),
+        _ => Vec::new(),
+    };
+    st.windows = st.windows.or_else(windows);
+    let windows = st.windows;
+    let items = selected.iter().filter_map(|id| st.item(*id));
+    let entries: Vec<Entry> = items.map(|i| i.entry.clone()).collect();
+    let entries: Vec<&Entry> = entries.iter().collect();
+    let mut offs = Vec::new();
+    for (name, y, on) in [("Enable", 103.0, true), ("Disable", 141.0, false)] {
+        let off = st.switching.off(&entries, on, windows);
+        if parts::button(ui, r, name, y, off.as_deref()) {
+            st.switching.press(ui.ctx(), &entries, on, windows);
+        }
+        offs.push(off);
+    }
+    let undo = st.switching.undoable().map(str::to_string);
+    let off = st.switching.no_undo().map(str::to_string);
+    if parts::button(ui, r, "Undo", 217.0, off.as_deref()) {
+        st.switching.press_undo(ui.ctx());
+    }
+    let mut words: Vec<String> = Vec::new();
+    if let Some(said) = st.switching.said() {
+        words.push(said.into());
+    } else if st.switching.idle() && offs.iter().all(Option::is_some) {
+        // Of two reasons, the one that says more than that it is so already.
+        let whys = offs.into_iter().flatten();
+        words.extend(whys.filter(|w| w != Cant::Already.why()).take(1));
+    }
+    if entries.is_empty() && st.switching.said().is_none() {
+        words.push(OFF.into());
+    }
+    if st.switching.said().is_none()
+        && let Some(why) = st.switching.unclear()
+    {
+        words.push(why.into());
+    }
+    if let Some(what) = undo.filter(|_| st.switching.idle()) {
+        words.push(format!("Undo takes back: {what}."));
+    }
+    parts::told(ui, Id::unique("startup-told"), r, 260.0, &words.join(" "));
 }
 
-/// A button that is off; screen readers are told it is, and why.
-fn off(ui: &mut Ui, r: Rect, name: &str) {
-    let c = theme::get();
-    px_rect(ui, r, c.action_off_bg);
-    let ty = r.top() + 10.0;
-    text::draw_centered(
-        ui,
-        r.center().x,
-        ty,
-        name,
-        UI_BOLD,
-        c.action_off_text,
-        c.action_off_bg,
-    );
-    let id = Id::unique(("startup-off", name));
-    ui.interact(r, id, Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, false, name));
-    ui.ctx()
-        .accesskit_node_builder(id, |b| b.set_description(OFF));
+/// The question before a switch, over the whole window.
+fn question(ui: &Ui, st: &mut State) {
+    let Some(asking) = st.switching.asking() else {
+        return;
+    };
+    let lines = asking.lines.clone();
+    let words = lines.join("\n");
+    let shown = Dialog {
+        id: Id::unique("startup-switch"),
+        title: asking.title(),
+        description: &words,
+        button: asking.button(),
+        on: true,
+    };
+    if let Some(pressed) = dialog::show(ui, &shown, &mut asking.scroll, &mut Plain(&lines)) {
+        st.switching.answer(pressed == Pressed::Do);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Windows' version (6.1: Windows 7); none when it can't be told.
+fn windows() -> Option<(u32, u32)> {
+    #[cfg(windows)]
+    return crate::win32::windows_numbers();
+    #[cfg(not(windows))]
+    None
 }
 
 /// The tabs over the table; true when one was picked.

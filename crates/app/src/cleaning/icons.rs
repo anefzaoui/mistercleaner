@@ -622,6 +622,7 @@ mod tests {
                     note: None,
                     unread: false,
                     defs: vec!["winapp2/adobe".into()],
+                    reach: mcl_cleaners::reach::Reach::Whole,
                     icon: None,
                 },
             ];
@@ -916,6 +917,7 @@ mod tests {
                 note: None,
                 unread: false,
                 defs: vec!["bleachbit/firefox/cookies".into()],
+                reach: mcl_cleaners::reach::Reach::Whole,
                 icon: None,
             },
             Row::Group {
@@ -932,6 +934,7 @@ mod tests {
                 note: None,
                 unread: false,
                 defs: vec![defs[1].id.clone()],
+                reach: mcl_cleaners::reach::Reach::Whole,
                 icon: None,
             },
             Row::Group {
@@ -948,6 +951,7 @@ mod tests {
                 note: None,
                 unread: false,
                 defs: vec![defs[0].id.clone()],
+                reach: mcl_cleaners::reach::Reach::Whole,
                 icon: None,
             },
         ];
