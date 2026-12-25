@@ -171,6 +171,50 @@ fn one_place_starts_and_one_place_says_yes() {
     assert_eq!(text(starter).matches("by_its_path(").count(), 2);
 }
 
+/// Whatever starts a program stands in a file that is named here with why; the tests may start some.
+#[test]
+fn what_starts_a_program_is_known() {
+    let ways = [
+        "Command::new(",
+        "CreateProcess",
+        "ShellExecute",
+        "ShellRun",
+        "IShellDispatch",
+        "WinExec(",
+        "Win32_Process",
+    ];
+    let all = sources();
+    let known: Vec<&str> = all
+        .iter()
+        .filter(|(_, text)| {
+            // Without its tests, which end where a line is their closing brace alone.
+            let tests = ["\nmod tests {", "\npub(crate) mod tests {"];
+            let (own, after) = match tests.iter().find_map(|t| text.split_once(t)) {
+                Some((own, rest)) => (own, rest.split_once("\n}").map_or("", |r| r.1)),
+                None => (text.as_str(), ""),
+            };
+            let own = [own, after].concat();
+            let code = own.lines().map(|l| l.split("//").next().unwrap());
+            code.into_iter().any(|l| ways.iter().any(|w| l.contains(w)))
+        })
+        .map(|(path, _)| path.rsplit_once("/src/").unwrap().1)
+        .collect();
+    let mut known = known;
+    known.sort_unstable();
+    assert_eq!(
+        known,
+        [
+            // Web pages and folders, by the desktop's own shell.
+            "win32.rs",
+            // Mister Cleaner itself: its helper for restore points.
+            "win32/changes/start.rs",
+            // A program's own uninstaller, after the question.
+            "win32/uninstaller.rs",
+        ],
+        "a new place that starts a program: say here what it starts, and why it needs no question"
+    );
+}
+
 /// How a process stands: this one runs, and so the wait gives up; and there is one that Windows gave
 /// none for.
 #[test]
