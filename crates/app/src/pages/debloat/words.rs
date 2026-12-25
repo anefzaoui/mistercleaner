@@ -147,6 +147,14 @@ const STORE_MAY: &str = "The Microsoft Store may still have it";
 const CAN_TRY: &str = "Mister Cleaner can try to put it back itself, but Windows may refuse: often it has \
                        kept no files of it.";
 
+/// Of an app that Windows had kept the files of, when it doesn't say so any more.
+pub const NOT_SAID_KEPT: &str = "Windows doesn't say that it still has its files, so it can't be put back from here. \
+                                 Look for it in the Microsoft Store, or use its installer.";
+
+/// Of an app Windows couldn't be asked about.
+pub const NOT_LOOKED: &str = "Mister Cleaner couldn't look whether it is there now: open this list again to look once \
+                              more.";
+
 /// The same of an app that is gone.
 pub fn came_back(back: Back, left: Option<LeftStore>) -> String {
     let never = |why: &str| {

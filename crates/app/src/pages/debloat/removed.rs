@@ -5,7 +5,7 @@ use mcl_changes::Back;
 use mcl_debloat::apps::left_store;
 
 use super::words;
-use super::work::{At, Fate, Past, PastState, Stay};
+use super::work::{At, Fate, Past, PastState, Stay, Today};
 use crate::appicons::Known;
 use crate::list::SortKey;
 use crate::pages::table::{Col, Rows};
@@ -62,6 +62,27 @@ pub struct Entry {
     pub family: String,
     /// The app was removed again after this: only its last removal can be taken back.
     pub older: bool,
+    /// Windows couldn't say whether it is there now: nothing is said of that, nor done.
+    pub unread: bool,
+}
+
+/// What a row says of an app in the journal, with its way back: what the journal has, compared with
+/// what Windows says now.
+fn seen(state: PastState, back: Option<Back>, today: Option<Today>) -> (What, Option<Back>, bool) {
+    let unread = today == Some(Today::Unread);
+    let what = match (state, today) {
+        (PastState::NotKnown, _) => return (What::NotKnown, back, false),
+        (PastState::MaybeBack, _) => return (What::MaybeBack, back, false),
+        (PastState::Returned, Some(Today::Gone(way))) => return (What::GoneAgain, way, false),
+        // Our own request may have done it after all.
+        (PastState::Stayed, Some(Today::Gone(way))) => return (What::Gone, way, false),
+        (PastState::Returned, _) => What::Returned,
+        (PastState::Stayed, _) => What::Stayed,
+        (_, Some(Today::There)) => What::Again,
+        (PastState::Removed, _) => What::Removed,
+        (PastState::Gone, _) => What::Gone,
+    };
+    (what, back, unread)
 }
 
 impl Entry {
@@ -69,6 +90,7 @@ impl Entry {
     fn short(&self) -> &'static str {
         match &self.what {
             What::Removed => "Removed",
+            What::Gone if self.unread => "Was gone",
             What::Gone => "Is gone",
             What::Unwritten => "Gone, not recorded",
             What::NotKnown => "Not known yet",
@@ -87,13 +109,24 @@ impl Entry {
         let gone = |start: &str| {
             let (package, by) = self.family.rsplit_once('_').unwrap_or_default();
             let left = left_store(package, by);
-            let back = self.back.map(|b| words::came_back(b, left));
-            let back = back.unwrap_or_default();
-            format!("{name} {start}. {back}").trim_end().to_owned()
+            let back = match self.back {
+                Some(back) => words::came_back(back, left),
+                None => words::NOT_SAID_KEPT.to_owned(),
+            };
+            format!("{name} {start}. {back}")
         };
         match &self.what {
-            What::Removed | What::Gone if self.older => {
+            What::Removed | What::Gone | What::GoneAgain if self.older => {
                 format!("{name} was removed, and removed again later: see its newer row.")
+            }
+            What::Removed | What::Gone | What::Stayed | What::Returned if self.unread => {
+                let was = match self.what {
+                    What::Removed => "was removed",
+                    What::Gone => "was found gone later, whoever removed it",
+                    What::Stayed => "was still there when it was last looked at",
+                    _ => "was put back",
+                };
+                format!("{name} {was}. {}", words::NOT_LOOKED)
             }
             What::Removed => gone("was removed"),
             What::Gone => gone("is gone: it was found so later, whoever removed it"),
@@ -128,7 +161,7 @@ impl Entry {
     }
 
     fn gone(&self) -> bool {
-        matches!(self.what, What::Removed | What::Gone)
+        matches!(self.what, What::Removed | What::Gone | What::GoneAgain) && !self.unread
     }
 
     /// "Put back" is worth a try.
@@ -141,9 +174,9 @@ impl Entry {
     /// one (the journal is a file any program of the account can write).
     pub fn store_page(&self) -> Option<String> {
         let gone = self.gone() || self.what == What::Unwritten;
-        (gone && self.back == Some(Back::Store))
-            .then(|| store_page(&self.family))
-            .flatten()
+        // Without a word from Windows that it keeps the files, the Store is the way that is left.
+        let store = self.back == Some(Back::Store) || self.gone() && self.back.is_none();
+        (gone && store).then(|| store_page(&self.family)).flatten()
     }
 }
 
@@ -178,29 +211,23 @@ impl List {
         icon: &dyn Fn(&Past) -> Known,
     ) -> List {
         let mut entries: Vec<Entry> = Vec::new();
-        let state = |at: At| past.iter().find(|p| p.at == at).map(|p| p.state);
-        let of = |state: PastState, family: &str| match state {
-            PastState::Returned => What::Returned,
-            PastState::NotKnown => What::NotKnown,
-            PastState::MaybeBack => What::MaybeBack,
-            PastState::Stayed => What::Stayed,
+        let of = |p: Option<&Past>, state: PastState, family: &str, back: Option<Back>| {
+            let state = p.map_or(state, |p| p.state);
             // The page's own list has it: put there from the Store, or by a new Windows.
-            _ if !family.is_empty() && there(family) => What::Again,
-            PastState::Removed => What::Removed,
-            PastState::Gone => What::Gone,
+            let today = match !family.is_empty() && there(family) {
+                true => Some(Today::There),
+                false => p.map(|p| p.today),
+            };
+            seen(state, back, today)
         };
+        let at = |at: At| past.iter().find(|p| p.at == at);
         for j in just {
-            let (at, what) = match &j.fate {
-                Fate::Removed(at) => {
-                    let state = state(*at).unwrap_or(PastState::Removed);
-                    (Some(*at), of(state, &j.family))
-                }
-                Fate::NotKnown(at) => {
-                    let state = state(*at).unwrap_or(PastState::NotKnown);
-                    (Some(*at), of(state, &j.family))
-                }
-                Fate::Unwritten => (None, What::Unwritten),
-                Fate::Stays(why) => (None, What::Stays(why.clone())),
+            let known = |place: At, state| (Some(place), of(at(place), state, &j.family, j.back));
+            let (at, (what, back, unread)) = match &j.fate {
+                Fate::Removed(at) => known(*at, PastState::Removed),
+                Fate::NotKnown(at) => known(*at, PastState::NotKnown),
+                Fate::Unwritten => (None, (What::Unwritten, j.back, false)),
+                Fate::Stays(why) => (None, (What::Stays(why.clone()), j.back, false)),
             };
             entries.push(Entry {
                 id: FIRST + entries.len(),
@@ -211,9 +238,10 @@ impl List {
                 when: when(j.time),
                 time: j.time,
                 at,
-                back: j.back,
+                back,
                 family: j.family.clone(),
                 older: false,
+                unread,
             });
         }
         let now = entries.len();
@@ -222,18 +250,20 @@ impl List {
                 continue;
             }
             let family = p.info.family.clone().unwrap_or_default();
+            let (what, back, unread) = of(Some(p), p.state, &family, Some(p.info.back));
             entries.push(Entry {
                 id: FIRST + entries.len(),
                 name: p.info.name.clone(),
                 version: p.info.version.clone(),
                 icon: icon(p),
-                what: of(p.state, &family),
+                what,
                 when: when(p.time),
                 time: p.time,
                 at: Some(p.at),
-                back: Some(p.info.back),
+                back,
                 family,
                 older: false,
+                unread,
             });
         }
         // The newest of a family by its place in the journal.
@@ -281,6 +311,8 @@ impl List {
         };
         let all = [
             (of(&|w| *w == What::Removed), "removed"),
+            (of(&|w| *w == What::Gone), "gone"),
+            (of(&|w| *w == What::GoneAgain), "gone again"),
             (of(&|w| *w == What::Unwritten), "gone, not recorded"),
             (
                 of(&|w| matches!(w, What::NotKnown | What::MaybeBack)),

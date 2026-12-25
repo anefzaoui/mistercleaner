@@ -478,14 +478,22 @@ impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover 
         let mut engine = self.open().map_err(NotBack::Order)?;
         let step = engine.batches().find(|b| b.id == batch);
         let step = step.and_then(|b| b.steps.get(&seq));
-        let old = step.filter(|s| s.status == Status::Done);
-        let old = old.map(|s| &s.step.old);
-        // Installed by the person meanwhile: nothing to do, and nothing done here.
-        if let Some(State::Package(Some(info))) = old
-            && let Some(family) = &info.family
-            && matches!((self.system)().has_app(family), Ok(true))
+        // What the journal has as put back, or as never removed, may be gone all the same.
+        let there_once = |s: &Status| matches!(s, Status::Undone | Status::Failed { .. });
+        let step = step.filter(|s| s.status == Status::Done || there_once(&s.status));
+        if let Some(step) = step
+            && let State::Package(Some(info)) = &step.step.old
         {
-            return Err(NotBack::There);
+            match today(&(self.system)(), info) {
+                // Installed by the person meanwhile: nothing to do, and nothing done here.
+                Today::There => return Err(NotBack::There),
+                // No way back is left: nothing is tried, nor written down.
+                Today::Gone(None | Some(Back::Nowhere)) if there_once(&step.status) => {
+                    return Err(NotBack::Failed);
+                }
+                // The engine says why it can't be looked at.
+                Today::Gone(_) | Today::Unread => {}
+            }
         }
         // Never by force: what is there by now stays.
         Ok(engine.undo_change(batch, seq, UndoOptions { force: false })?)
