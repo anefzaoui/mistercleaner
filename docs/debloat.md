@@ -64,8 +64,10 @@ there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
   read: the program would stay, and be said to be removed.
 - One question before every removal. What is lost stands first, then each app by its name: what the
   person may lose with it, and whether it can come back. An app has its own box there, not ticked,
-  when it may hold work that is nowhere else (a game's progress too), when nobody has looked up what
-  it holds, when files may no longer open without it (codecs), or when no way back is known: without that box the app stays.
+  when it may hold work that is nowhere else (a game's progress too), or work that an account keeps only
+  in part (notebooks, tasks, boards), when nobody has looked up what it holds, when files may no longer
+  open without it (codecs), or when no way back is known: without that box the app stays. The box names
+  what may be lost and, where no way back is known, that too.
 - An app the Store no longer has (`LEFT_THE_STORE` in `crates/debloat/src/apps.rs`) has no known way
   back, also when Windows keeps its files: that they bring it back isn't shown yet. For some (Paint 3D,
   3D Viewer, Maps and others) Microsoft says so; the others (OneNote for Windows 10, Whiteboard, Skype,
