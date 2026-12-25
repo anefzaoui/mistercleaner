@@ -69,21 +69,12 @@ class Borrowed(NamedTuple):
 # for everyone; their copyright lines are in their sources' comments, taken from there.
 APACHE = Borrowed("serde", "LICENSE-APACHE", "Apache-2.0")
 BORROWED = {
-    "accesskit": APACHE,
-    "accesskit_consumer": APACHE,
-    "accesskit_windows": APACHE,
-    "accesskit_winit": APACHE,
     "profiling": APACHE,
 }
 
-# Licence files a crate's sources name and its published copy leaves out: the text, kept here, as it
-# is in the crate's repository at the commit the crate was published from (ATTRIBUTION.md); or the
-# built-in crate that ships it, and where.
-CHROMIUM = ROOT / "tools/release/licences/LICENSE.chromium"
+# Licence files a crate's sources name and its published copy leaves out: a file with the text, kept
+# here (with its row in ATTRIBUTION.md); or the built-in crate that ships it, and where.
 GIVEN = {
-    ("accesskit", "LICENSE.chromium"): CHROMIUM,
-    ("accesskit_consumer", "LICENSE.chromium"): CHROMIUM,
-    ("accesskit_windows", "LICENSE.chromium"): CHROMIUM,
     # regex's read-me, of its sister crate's tables.
     ("regex", "LICENSE-UNICODE"): ("regex-syntax", "src/unicode_tables/LICENSE-UNICODE"),
 }
