@@ -73,7 +73,11 @@ fn info(p: Package, kept: bool) -> PackageInfo {
     let app = group(&p).map(|group| App { package: p, group });
     let needed = app.as_ref().is_none_or(|a| a.removable().is_err());
     let in_store = app.as_ref().is_some_and(App::in_store);
+    // An app that left the Store has no known way back, also when Windows keeps its files: that they
+    // bring it back isn't shown yet.
+    let left = app.as_ref().is_some_and(|a| a.left_store().is_some());
     let back = match (kept, in_store) {
+        _ if left => Back::Nowhere,
         (true, _) => Back::Here,
         (false, true) => Back::Store,
         (false, false) => Back::Nowhere,
