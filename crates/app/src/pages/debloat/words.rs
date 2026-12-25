@@ -49,12 +49,12 @@ pub fn ticked(apps: usize, bytes: u64, all_measured: bool, hidden: usize) -> Str
 /// Said when several were ticked at once and some of them weren't.
 pub fn not_ticked(n: usize) -> String {
     match n {
-        1 => "1 app wasn't ticked: it may not come back, as this copy isn't from the Microsoft Store \
-              or the Store no longer has it. Tick it by itself if you want it gone."
+        1 => "1 app wasn't ticked: it may not come back, as this copy isn't known to be from the \
+              Microsoft Store, or the Store no longer has it. Tick it by itself if you want it gone."
             .to_owned(),
         n => format!(
-            "{n} apps weren't ticked: they may not come back, as these copies aren't from the \
-             Microsoft Store or the Store no longer has them. Tick each by itself if you want it gone."
+            "{n} apps weren't ticked: they may not come back, as these copies aren't known to be from the \
+             Microsoft Store, or the Store no longer has them. Tick each by itself if you want it gone."
         ),
     }
 }
@@ -136,9 +136,18 @@ pub fn loses(app: &App) -> String {
 
 /// How one app comes back, for the question. `left`: how it is known that the Store doesn't have it any
 /// more. `from_store`: whether it came from there; none when Windows couldn't say.
-pub fn comes_back(back: Back, left: Option<LeftStore>, _from_store: Option<bool>) -> String {
+pub fn comes_back(back: Back, left: Option<LeftStore>, from_store: Option<bool>) -> String {
     match back {
         Back::Store => format!("{STORE_MAY}; look there before you remove it. {CAN_TRY}"),
+        Back::Nowhere if left.is_none() => {
+            let why = match from_store {
+                Some(false) => "this copy didn't come from the Microsoft Store",
+                _ => "Windows couldn't say where it came from",
+            };
+            format!(
+                "Mister Cleaner knows no way to get it back: {why}. You would need its installer."
+            )
+        }
         _ => came_back(back, left),
     }
 }
@@ -174,8 +183,8 @@ pub fn came_back(back: Back, left: Option<LeftStore>) -> String {
         (Back::Nowhere, Some(LeftStore::Seen)) => {
             never("it wasn't in the Microsoft Store any more when we last looked")
         }
-        (Back::Nowhere, None) => "Mister Cleaner knows no way to get it back: this copy didn't come from \
-                                  the Microsoft Store. You would need its installer."
+        // The journal doesn't keep where it came from.
+        (Back::Nowhere, None) => "Mister Cleaner knows no way to get it back. You would need its installer."
             .to_owned(),
     }
 }
