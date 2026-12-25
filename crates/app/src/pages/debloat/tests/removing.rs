@@ -420,14 +420,14 @@ fn a_click_before_the_question_can_be_read_removes_nothing() {
     p.ask(&["Calculator"]);
     let start = p.ctx.input(|i| i.time);
     for after in [0.05, 0.3] {
-        let at = p.node("Remove").place.center();
+        let at = p.node("Remove 1 app").place.center();
         p.frame_at(Some(start + after), vec![]);
         p.click(at);
         p.frame(vec![]);
         assert!(p.says("Cancel"), "still asked");
         assert!(log.lock().unwrap().removed.is_empty(), "{after}");
     }
-    p.press("Remove");
+    p.press("Remove 1 app");
     p.until("removed", |p| p.says("Back to the apps"));
     assert_eq!(log.lock().unwrap().removed, [["Calculator"]]);
 }
