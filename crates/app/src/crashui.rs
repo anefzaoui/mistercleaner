@@ -705,7 +705,10 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("is public once you submit it"))
         );
-        assert!(without.iter().any(|l| l.contains("the log's last lines")));
+        // The whole sentence: the log's lines stand in the middle of a report, not at its end.
+        let names = "The report names your Windows, processor, this program's folder and what loads into \
+                     it, and has the log's last lines.";
+        assert!(without.iter().any(|l| l == names), "{without:?}");
         // An older report's: the window leads to its folder too.
         std::fs::write(tmp.path().join("2026-12-02_18-20-00-crash.dmp"), b"MDMP").unwrap();
         let with = drawn(&mut made(3));
