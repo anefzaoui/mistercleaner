@@ -3881,9 +3881,11 @@ impl<S: System> Engine<S> {
                     Ok(()) => undone.push(i),
                     Err(e) => {
                         let time = self.now();
-                        // As done, its saved copy could be deleted for good.
+                        // As done, its saved copy could be deleted for good. An app has none: it was gone
+                        // before the try, and is back or it isn't.
                         if unsure.contains(&i)
                             && let Some(step) = self.step(batch, seq).map(|s| s.step.clone())
+                            && !step.change.removes_app()
                         {
                             partial |= match self.seen((batch, seq), &step) {
                                 Ok(Seen::Old) => false,
