@@ -18,6 +18,16 @@ pub enum Command {
     CheckGroup,
     /// Untick every row of the selected rows' groups.
     UncheckGroup,
+    /// Tick every row of the list.
+    CheckAll,
+    /// Tick every row of the selected rows' kinds.
+    CheckKind,
+    /// Untick every row of the list.
+    UncheckAll,
+    /// Untick every row of the selected rows' kinds.
+    UncheckKind,
+    /// Write the whole list to a text file.
+    SaveText,
     /// Put the selected rows on the clipboard as text, in the order shown.
     Copy,
     /// Show the files the row stands for.
@@ -35,6 +45,11 @@ impl Command {
             Command::Uncheck => "Uncheck",
             Command::CheckGroup => "Check all in group",
             Command::UncheckGroup => "Uncheck all in group",
+            Command::CheckAll => "Select All",
+            Command::CheckKind => "Select All of Type",
+            Command::UncheckAll => "Deselect All",
+            Command::UncheckKind => "Deselect All of Type",
+            Command::SaveText => "Save to text file",
             Command::Copy => "Copy",
             Command::ShowFiles => "Show files",
             Command::Undo => "Undo",

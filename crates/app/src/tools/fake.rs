@@ -113,6 +113,11 @@ impl FakePc {
         self.put(p, Look::Link(to.into()))
     }
 
+    /// A folder another disk is mounted on.
+    pub fn volume(self, p: &str) -> FakePc {
+        self.put(p, Look::Volume)
+    }
+
     /// The file `long`, which `short` opens too: by a short name, or by another drive's letter.
     pub fn short_name(self, short: &str, long: &str) -> FakePc {
         let mut pc = self.file(long).file(short);
@@ -324,7 +329,7 @@ impl Reader for FakePc {
         match self.look(path) {
             Look::File => {}
             Look::Unknown | Look::Online => return Contents::Unread,
-            Look::Nothing | Look::Dir | Look::Link(_) => return Contents::NoFile,
+            Look::Nothing | Look::Dir | Look::Volume | Look::Link(_) => return Contents::NoFile,
         }
         self.opened.borrow_mut().push(path.to_path_buf());
         match self.bytes.get(&opens(path)) {

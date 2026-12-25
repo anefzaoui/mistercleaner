@@ -14,11 +14,14 @@
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 mod proof;
+mod real;
 mod rules;
 mod text;
 
 #[cfg(test)]
 mod tests;
+
+pub use real::real_key;
 
 use mcl_changes::{Change, NamedValue, RegKey, RegRoot, RegTree, RegValue};
 
@@ -58,7 +61,9 @@ impl<T> Default for Listed<T> {
     }
 }
 
-/// What the rules ask of a PC. Reading only. No link key is followed.
+/// What the rules ask of a PC. Reading only. No link key is followed: a key behind one is
+/// [`Unread`]. `HKCU\Software\Classes` is such a link on every Windows, so [`scan`] and [`again`]
+/// ask for the key it leads to by its own name ([`real_key`]).
 pub trait Pc {
     /// Whether 32-bit programs have a registry view of their own (64-bit Windows).
     fn two_views(&self) -> bool;
@@ -66,6 +71,11 @@ pub trait Pc {
     fn windows(&self) -> Option<String>;
     /// `text` with its `%variables%` filled in, as far as they are known.
     fn expand(&self, text: &str) -> String;
+    /// The key that `HKCU\Software\Classes` leads to: `HKU\<SID>_Classes`.
+    fn account_classes(&self) -> Result<RegKey, Unread>;
+    /// Whether the account's settings go with it to other PCs (a roaming profile), or nobody can
+    /// tell.
+    fn roams(&self) -> bool;
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread>;
     fn keys(&self, key: &RegKey) -> Result<Listed<String>, Unread>;
     fn key_exists(&self, key: &RegKey) -> Result<bool, Unread>;
@@ -75,7 +85,8 @@ pub trait Pc {
     /// What is at a path. A folder counts as something, and so does what is kept online only.
     /// [`There::Missing`] is only what Windows surely says isn't there. Another computer, a drive
     /// that isn't plugged in, a place that can't be looked at, and text that is no whole path or
-    /// is too long are [`There::Unknown`].
+    /// is too long are [`There::Unknown`]. So is a place behind a link to another drive than the
+    /// text names: another disk may have that drive's letter today, and the text doesn't show it.
     fn at(&self, path: &str) -> There;
     /// What a command line starts, judged as [`Pc::at`] judges a path; for `rundll32` the library
     /// it is given. A line without quotes is tried with each end its program's path can have, as
@@ -118,6 +129,8 @@ pub enum Doubt {
     Windows,
     /// It names another drive than Windows'.
     OtherDrive,
+    /// The account's settings go with it to other PCs, where the program may be.
+    Roaming,
     /// A part of the entry leads somewhere, or may.
     InUse,
     /// Only the uninstaller is known, not where the program was.
@@ -127,11 +140,12 @@ pub enum Doubt {
 }
 
 impl Doubt {
-    pub const ALL: [Doubt; 7] = [
+    pub const ALL: [Doubt; 8] = [
         Doubt::Harmless,
         Doubt::OddPath,
         Doubt::Windows,
         Doubt::OtherDrive,
+        Doubt::Roaming,
         Doubt::InUse,
         Doubt::NoFolder,
         Doubt::NotUnderstood,
@@ -144,6 +158,7 @@ impl Doubt {
             Doubt::OddPath => "its path may mean another place.",
             Doubt::Windows => "it names a place that can be Windows' own.",
             Doubt::OtherDrive => "another disk may have that drive letter today.",
+            Doubt::Roaming => "your account takes it to other PCs, where the program may be.",
             Doubt::InUse => "a part of it may still be used.",
             Doubt::NoFolder => "it doesn't say where the program was.",
             Doubt::NotUnderstood => "it holds something Mister Cleaner doesn't understand.",
@@ -231,6 +246,7 @@ pub struct Report {
 
 /// Looks through the places of `checks`. `on` hears how far it is, and stops it with `false`.
 pub fn scan(pc: &dyn Pc, checks: &[Check], on: &mut dyn FnMut(Progress) -> bool) -> Report {
+    let pc = &real::Real(pc);
     let mut report = Report::default();
     for check in Check::ALL.into_iter().filter(|c| checks.contains(c)) {
         if !rules::look(check, pc, on, &mut report) {
@@ -256,7 +272,7 @@ pub enum Again {
 
 /// Reads and judges the entry of `finding` once more.
 pub fn again(pc: &dyn Pc, finding: &Finding) -> Again {
-    match rules::again(finding, pc) {
+    match rules::again(finding, &real::Real(pc)) {
         Err(Unread) => Again::Unread,
         Ok(None) => Again::Gone,
         Ok(Some(now)) if now.as_ref() == Some(finding) => Again::Same,

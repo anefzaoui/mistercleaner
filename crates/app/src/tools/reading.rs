@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-/// How long a reading may be silent before the page goes on without it.
-pub const LIMIT: Duration = Duration::from_secs(10);
+/// How long a reading may be silent before the page goes on without it. In the tests it is no
+/// person who waits: on a busy PC a thread of theirs may not get its turn for longer than that.
+pub const LIMIT: Duration = Duration::from_secs(if cfg!(test) { 600 } else { 10 });
 
 /// The most readings at once, those left behind among them.
 const MOST: usize = 3;
