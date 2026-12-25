@@ -31,6 +31,7 @@ class BuildZip(unittest.TestCase):
         self.write("tools/release/build-zip.ps1", "")
         shutil.copy(HERE / "build-zip.ps1", self.repo / "tools/release/build-zip.ps1")
         self.write("tools/ci/win7_imports.py", "")
+        self.write("tools/release/start_libraries.py", "")
         self.write("tools/release/third_party.py", "")
         # Says that it was reached, as the packing would, and leaves the files it would.
         self.write("tools/release/pack.py", """
@@ -110,6 +111,21 @@ New-Item -ItemType Directory -Force $to | Out-Null
         self.assertNotEqual(code, 0)
         self.assertNotIn("PACKED", said)
         self.assertIn("the x64 build left no mistercleaner.pdb", said)
+
+    def test_a_program_that_needs_another_library_gives_no_zip(self):
+        self.write("tools/release/start_libraries.py", """
+import sys
+from pathlib import Path
+sys.exit("needs other.dll" if Path(sys.argv[1]).read_text() == "exe" else 0)
+""")
+        self.build("")
+        for more in ((), ("-Draft",)):
+            shutil.rmtree(self.out, ignore_errors=True)
+            code, said = self.run_it(*more)
+            self.assertNotEqual(code, 0)
+            self.assertNotIn("PACKED", said)
+            self.assertIn("the check of the libraries x64 needs from the start failed", said)
+            self.assertFalse((self.out / "zips").exists())
 
     def test_no_zip_lies_there_when_the_sums_fail(self):
         self.write("tools/release/pack.py", """

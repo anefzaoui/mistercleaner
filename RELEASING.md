@@ -69,6 +69,8 @@ a few people can try it, and it differs from a release in all that makes one:
   number of a copy people already have;
 - it is built on a maintainer's computer by `tools/release/build-zip.ps1`, from a commit that is on
   the default branch; its read-me and its crash reports name that commit;
+- the script makes no zip of a program that wouldn't start on another PC: one that uses a function
+  Windows 7 doesn't have, or that needs a library Windows doesn't bring from the start;
 - it isn't signed, and its read-me says so and what Windows shows because of it;
 - it gets no tag and no release on GitHub, and the update check never offers it.
 
