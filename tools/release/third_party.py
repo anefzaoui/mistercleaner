@@ -80,6 +80,17 @@ GIVEN = {
 }
 
 
+# The git repositories whose own licence, at their root, stands for the crates in them that bring no
+# text: the address we take it from, and the project those crates say they are of (`repository` in their
+# Cargo.toml). Another author's crate kept in the same repository says something else, and stops the
+# run: look where its licence is before anything is written here.
+ROOTS = {
+    "https://github.com/anefzaoui/accesskit.git": "https://github.com/AccessKit/accesskit",
+    "https://github.com/anefzaoui/egui.git": "https://github.com/emilk/egui",
+    "https://github.com/storytold/craft-libs": "https://github.com/storytold/craft-libs",
+}
+
+
 class Missing(Exception):
     """Something a complete list needs isn't there: which, one a line."""
 
@@ -166,10 +177,20 @@ def has_text(path: Path) -> bool:
 
 
 def own_texts(package: dict) -> list[str]:
-    """The licence texts in the crate's own sources, with those [`at_root`]."""
+    """The licence texts in the crate's own sources; for one from a git repository, also those beside
+    the folders it is in, below the root ([`at_root`] has that one's)."""
     folder = folder_of(package)
     files = [p for p in sorted(folder.rglob("*")) if p.is_file() and is_text(p, folder)]
-    files += at_root(package)
+    if package["source"].startswith("git+"):
+        above = [folder, *folder.parents]
+        top = next((i for i, d in enumerate(above) if (d / ".git").exists()), 0)
+        for between in above[1:top]:
+            files += [p for p in sorted(between.iterdir()) if p.is_file() and is_text(p, between)]
+    return texts_of(files)
+
+
+def texts_of(files: list[Path]) -> list[str]:
+    """What can be read in `files`, each text once."""
     texts = [read(p) for p in map(pointed, files) if p]
     return list(dict.fromkeys(t for t in texts if t))
 
@@ -238,6 +259,7 @@ def document(
     packages: list[dict],
     borrowed: dict[str, Borrowed],
     given: dict[tuple[str, str], Path | tuple[str, str]],
+    roots: dict[str, str],
 ) -> str:
     """THIRD-PARTY.txt's text. [`Missing`] names all that keeps it from being whole."""
     packages = sorted(
@@ -246,11 +268,21 @@ def document(
     by_name = {p["name"]: p for p in packages}
     wrong = [f"{name}: named in BORROWED, but not built in" for name in borrowed if name not in by_name]
     unused = set(given)
+    not_rooted = set(roots)
     texts: dict[str, list[str]] = {}
     sources: dict[str, list[str]] = {}
     notes = []
     for package in packages:
         own = own_texts(package)
+        if root := texts_of(at_root(package)):
+            url = address(package).partition(" at ")[0]
+            says = package.get("repository") or ""
+            if not own:
+                not_rooted.discard(url)
+                if url not in roots or not f"{says}/".startswith(f"{roots[url]}/"):
+                    wrong.append(f"{label(package)}: no licence text of its own, and it says it is of "
+                                 f"{says or 'no project'}: is the one at the root of {url} its? (ROOTS)")
+            own = list(dict.fromkeys(own + root))
         for file in ALSO.get(package["name"], []):
             path = folder_of(package) / file
             if path.is_file():
@@ -291,6 +323,7 @@ def document(
         for text in notices:
             sources.setdefault(text, []).append(label(package))
     wrong += [f"{name}: {file} in GIVEN isn't needed" for name, file in sorted(unused)]
+    wrong += [f"{url} in ROOTS isn't needed" for url in sorted(not_rooted)]
     if wrong:
         raise Missing("\n".join(wrong))
     if not packages:
@@ -330,7 +363,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         packages = built_in(PROGRAM, args.target)
-        text = document(packages, BORROWED, GIVEN)
+        text = document(packages, BORROWED, GIVEN, ROOTS)
     except Missing as missing:
         sys.exit(f"No THIRD-PARTY.txt, the licence texts aren't complete:\n{missing}")
     toolchain = (ROOT / "tools/win7/toolchain.txt").read_text().split()[0]

@@ -40,8 +40,12 @@ class Made(unittest.TestCase):
         })
         return folder
 
-    def text(self, borrowed=None, given=None):
-        return tp.document(self.packages, borrowed or {}, given or {})
+    def text(self, borrowed=None, given=None, roots=None):
+        # The crates made here say they are of https://example.invalid.
+        roots = {"https://x": "https://example.invalid"} if roots is None else roots
+        used = {tp.address(p).partition(" at ")[0] for p in self.packages if p["source"]}
+        return tp.document(self.packages, borrowed or {}, given or {},
+                           {url: of for url, of in roots.items() if url in used})
 
 
 @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
@@ -148,6 +152,30 @@ class WhereTheTextIs(Made):
         for there in ("of the repository", "of the font"):
             self.assertIn(there, text)
         self.assertNotIn("of a reader", text)
+
+    def test_a_repository_s_licence_isnt_taken_for_somebody_else_s_crate_in_it(self):
+        checkout = self.root / "git" / "repo-1" / "abc"
+        folder = self.crate("a", source="git+https://x", at="git/repo-1/abc/vendor/more/a")
+        (checkout / ".git").mkdir()
+        (checkout / "LICENSE").write_text("of the repository")
+        self.assertIn("of the repository", self.text())
+        # A crate of another project, one that doesn't say, and a repository nobody looked at yet.
+        for repository, roots in (("https://example.org/a", None), ("https://example.invalid.org/a", None),
+                                  (None, None), ("https://example.invalid/a", {})):
+            self.packages[0]["repository"] = repository
+            with self.assertRaises(tp.Missing) as failed:
+                self.text(roots=roots)
+            self.assertIn("a 1.0.0", str(failed.exception))
+        # With a text of its own, or beside the folder it is in, it needs nobody's word.
+        self.packages[0]["repository"] = None
+        (folder.parent / "COPYING").write_text("of the other project")
+        self.assertIn("of the other project", self.text(roots={}))
+        (folder.parent / "COPYING").write_text("")
+        (folder / "LICENSE").write_text("of the crate")
+        self.assertIn("of the crate", self.text(roots={}))
+        # A row no crate needs is said.
+        with self.assertRaises(tp.Missing):
+            self.text()
 
     def test_a_file_the_source_names_may_be_at_the_repository_s_root(self):
         self.crate("a", {"src/lib.rs": "// The licence is in the LICENSE.somewhere file."}, source="git+https://x",
