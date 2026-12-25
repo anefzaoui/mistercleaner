@@ -87,7 +87,8 @@ fn vanishes(p: &Pixels, dark: bool) -> bool {
     all > 0 && lost * 100 >= all * 98
 }
 
-/// The plate's colour: the tile's, or Mister Cleaner's blue where it has none or one that the glyph can't be seen on.
+/// The plate's colour: the tile's, or Mister Cleaner's blue where it has none, or one that the
+/// glyph can't be seen on.
 fn plate(tile: Option<Rgb>, dark: bool) -> Rgb {
     let glyph = if dark { [0; 3] } else { [255; 3] };
     tile.filter(|c| told_apart(*c, glyph))
