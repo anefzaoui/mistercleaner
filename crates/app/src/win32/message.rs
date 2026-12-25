@@ -71,6 +71,11 @@ fn show(_title: &str, _text: &str) -> io::Result<()> {
 }
 
 impl MessageBox {
+    /// Until it is closed.
+    pub fn wait(self) {
+        let _ = self.thread.join();
+    }
+
     /// The box's window, once Windows has made it: the dialog among its thread's windows.
     fn window(&self) -> Option<HWND> {
         windows_of(self.id).into_iter().find(|hwnd| {

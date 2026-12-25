@@ -542,15 +542,8 @@ impl Drop for WlanMemory {
 
 impl Wlan {
     fn open() -> Result<Wlan, WifiError> {
-        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-        // By its full path, never searched for.
-        let dll = OsWin.system_dir().ok_or(WifiError::Missing)? + r"\wlanapi.dll";
-        let dll = super::wide(&dll);
-        // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
-        let module = unsafe { LoadLibraryW(dll.as_ptr()) };
-        if module.is_null() {
-            return Err(WifiError::Missing);
-        }
+        use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+        let module = super::first::windows_own("wlanapi.dll").ok_or(WifiError::Missing)?;
         let find = |name: &CStr| {
             // SAFETY: the module just loaded; the name is NUL-terminated.
             unsafe { GetProcAddress(module, name.as_ptr().cast()) }.ok_or(WifiError::Missing)

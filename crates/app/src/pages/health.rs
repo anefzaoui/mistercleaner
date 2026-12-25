@@ -3,7 +3,7 @@
 use egui::{Align2, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::theme;
-use crate::widgets::{self as w, bold, font};
+use crate::widgets::{self as w, bold};
 
 pub fn health(ui: &mut Ui, r: Rect) {
     let t = theme::get();
@@ -23,13 +23,12 @@ pub fn health(ui: &mut Ui, r: Rect) {
         bold(22.0),
         t.text,
     );
-    p.text(
-        pos2(r.center().x, r.min.y + 322.0),
-        Align2::CENTER_TOP,
-        "Check your PC's privacy, space, speed and security in one go.",
-        font(13.0),
-        t.text_dim,
+    super::soon::centred(
+        ui,
+        r.center().x,
+        r.min.y + 322.0,
+        &["Here you will check your PC's privacy, space, speed and security in one go."],
     );
     let b = Rect::from_center_size(pos2(r.center().x, r.min.y + 390.0), vec2(160.0, 40.0));
-    w::button(ui, b, "Start", true, true);
+    w::button(ui, b, "Start", true, false);
 }
