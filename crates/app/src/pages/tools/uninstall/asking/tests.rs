@@ -167,7 +167,7 @@ impl Page {
 
     #[track_caller]
     fn told_of(&mut self, n: usize, news: News) {
-        let name = short(&self.started()[n]);
+        let name = short(&self.started()[n], NAME);
         self.tell[n].send(news).unwrap();
         self.until(|p| {
             let mut all = p.st.asking.going.iter();
@@ -176,7 +176,7 @@ impl Page {
     }
 
     fn says(&self) -> String {
-        self.st.asking.says().unwrap_or_default()
+        self.st.says().unwrap_or_default()
     }
 }
 
@@ -507,6 +507,7 @@ fn the_last_two_before_the_newest_are_said() {
     let mut page = Page::new();
     let one = |name: &str| Going {
         name: name.into(),
+        program: None,
         installer: false,
         news: None,
         last: Some(News::Closed {
@@ -635,7 +636,7 @@ fn a_reason_is_said_instead_of_a_question() {
     let mut page = Page::with(true, false, Err(Cant::Script));
     let drawn = page.asked(1);
     assert!(!drawn.contains("Start uninstaller"), "{drawn}");
-    assert_eq!(page.st.asking.says().as_deref(), Some(Cant::Script.why()));
+    assert_eq!(page.st.says().as_deref(), Some(Cant::Script.why()));
     assert!(page.started().is_empty());
 }
 
@@ -726,6 +727,150 @@ fn a_program_that_went_before_its_uninstaller_closed_is_said() {
     assert_eq!(page.says(), "Example Chat is no longer in the list.");
 }
 
+/// An update may write itself under a new key and take the old one out: the name is still in the list,
+/// so only the entry is said to be gone. The same name with the same entry is the program itself, in a
+/// list that wasn't read again yet.
+#[test]
+fn an_entry_that_went_while_its_name_stays_is_told_as_that() {
+    /// What is said once the list, read again after such news, has the new entry too.
+    fn says_with(page: &mut Page, new_entry: bool) -> String {
+        if new_entry {
+            let mut items = page.st.items.iter();
+            let old = items.find(|i| i.program.name == "Example Chat").unwrap();
+            let mut program = old.program.clone();
+            program.at.1.push_str(" 2");
+            page.st.items.push(super::super::Item {
+                id: 9999,
+                program,
+                icon: None,
+                unknown: super::super::Known::default(),
+            });
+        }
+        page.says()
+    }
+    for new_entry in [false, true] {
+        let mut page = Page::new();
+        page.asked(1);
+        page.yes();
+        page.told(News::Open);
+        page.told(News::Gone);
+        let says = says_with(&mut page, new_entry);
+        let gone = "Example Chat is no longer in the list, but";
+        assert!(says.contains(gone), "{says}");
+        assert_eq!(says.starts_with("This entry of "), new_entry, "{says}");
+        page.told(News::Closed {
+            listed: Some(false),
+            code: Some(0),
+        });
+        let says = says_with(&mut page, new_entry);
+        let another = says.contains("Another one of that name is");
+        assert_eq!(another, new_entry, "{says}");
+        let gone = "Example Chat is no longer in the list.";
+        assert!(says.contains(gone), "{says}");
+    }
+}
+
+/// Names of several words, longer than is shown; capitals take the most room.
+const LONG: [&str; 2] = [
+    "Example Office Suite Professional Plus 2026 for Everyone",
+    "EXAMPLE COMMUNICATION WORKBENCH MAXIMUM COMMANDER",
+];
+
+/// Where the words beside the list end in the smallest window, where the button under them begins,
+/// and whether "Don't wait for it" is there.
+fn column(page: &mut Page) -> (f32, f32, bool) {
+    let seen = seen_in((1008.0, 669.0), &page.ctx, &mut page.st, vec![]);
+    let beside = |t: &&crate::text::Seen| t.pos.x >= 870.0 && t.pos.y >= 310.0;
+    let (mut end, mut save, mut link) = (0.0f32, 0.0, false);
+    for t in seen.iter().filter(beside) {
+        link |= t.text == super::super::DONT_WAIT;
+        if t.text == "Save to text file..." {
+            save = t.pos.y - 10.0;
+        } else {
+            end = end.max(t.pos.y + 14.0);
+        }
+    }
+    (end, save, link)
+}
+
+/// In the smallest window, with names as long as they are shown: whatever is said of the newest and
+/// of two before it ends above the column's last button, the link under it too. The line on Store
+/// apps gives way.
+#[test]
+fn what_is_said_fits_in_the_smallest_window() {
+    let closed = |listed, code| News::Closed { listed, code };
+    let news = [
+        None,
+        Some(News::Open),
+        Some(News::Gone),
+        Some(News::Not(Not::Refused)),
+        Some(News::Not(Not::Failed(1_234_567))),
+        Some(News::Not(Not::Cant(Cant::Changed))),
+        Some(closed(Some(false), Some(0))),
+        Some(closed(Some(false), Some(3010))),
+        Some(closed(Some(true), Some(0))),
+        Some(closed(Some(true), Some(1602))),
+        Some(closed(Some(true), Some(1618))),
+        Some(closed(Some(true), Some(3010))),
+        Some(closed(Some(true), None)),
+        Some(closed(None, Some(0))),
+        Some(closed(None, None)),
+    ];
+    let mut lowest = 0.0f32;
+    for name in LONG {
+        let mut page = Page::new();
+        page.draw(vec![]);
+        // Another program of the same name is in the list.
+        page.st.items[0].program.name = name.into();
+        let mut gone = page.st.items[0].program.clone();
+        gone.at.1.push_str(" old");
+        let one = |last, left, another: bool| Going {
+            program: another.then(|| gone.clone()),
+            ..Going::made_up(name, Some("x"), last, left)
+        };
+        for last in news {
+            for (left, another) in [(false, false), (false, true), (true, false), (true, true)] {
+                for before in news {
+                    let earlier = || one(before, true, another);
+                    page.st.asking.going = vec![earlier(), earlier(), one(last, left, another)];
+                    let waits = page.st.asking.waits();
+                    let (end, save, link) = column(&mut page);
+                    assert_eq!(link, waits);
+                    let says = page.says();
+                    assert!(end > 314.0 && end <= save, "{end} of {save}: {says}");
+                    lowest = lowest.max(end);
+                }
+            }
+        }
+    }
+    // The longest does come near the end, so the test sees the words.
+    assert!(lowest > 480.0, "{lowest}");
+}
+
+/// So do the longest reasons why nothing was started, with news of two before them.
+#[test]
+fn the_longest_reasons_fit_too() {
+    let mut page = Page::new();
+    page.draw(vec![]);
+    for why in [
+        Cant::Script,
+        Cant::Tool,
+        Cant::InWindows,
+        Cant::Silent,
+        Cant::NoProduct,
+        Cant::OtherProduct,
+        Cant::Raised,
+        Cant::RaisedArgument,
+    ] {
+        let one = |name| Going::made_up(name, None, Some(News::Open), true);
+        page.st.asking.going = LONG.map(one).into();
+        page.st.asking.at = At::Said(why.why().into());
+        let (end, save, _) = column(&mut page);
+        let says = page.says();
+        assert!(end > 314.0 && end <= save, "{end} of {save}: {says}");
+    }
+}
+
 /// Windows' installer closes with numbers that say more; another program's numbers say nothing.
 #[test]
 fn windows_installers_numbers_are_told() {
@@ -736,15 +881,17 @@ fn windows_installers_numbers_are_told() {
         };
         Going {
             name: "Example".into(),
+            program: None,
             installer,
             news: None,
             last: Some(last),
             left: false,
         }
-        .says()
+        .says(&|_| false)
     };
     assert!(says(true, true, 1602).contains("was cancelled"));
     assert!(says(true, true, 1618).contains("busy with another program"));
+    assert!(says(true, true, 1618).contains("restart Windows first"));
     assert!(says(true, true, 3010).contains("restart"));
     assert!(says(true, false, 1641).contains("restart"));
     for code in [1602, 1618, 3010] {
@@ -796,8 +943,11 @@ fn each_picture_shows_its_state() {
         ("open", "Don't wait for it"),
         ("open-gone", "but its uninstaller is still"),
         ("left", "no longer"),
+        ("left-gone", "which may still be open"),
         ("gone", "no longer in"),
+        ("another", "Another one of that"),
         ("still", "still in the"),
+        ("busy", "restart Windows"),
         ("unknown", "isn't known"),
         ("refused", "your permission"),
     ] {

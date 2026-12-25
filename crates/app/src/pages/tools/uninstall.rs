@@ -252,6 +252,14 @@ impl State {
         }
     }
 
+    /// What is said beside the list of the uninstallers that were started.
+    fn says(&self) -> Option<String> {
+        self.asking.says(&|gone| {
+            let mut programs = self.items.iter().map(|i| &i.program);
+            programs.any(|p| p.name == gone.name && p.at != gone.at)
+        })
+    }
+
     fn program(&self, id: usize) -> Option<&Program> {
         self.item(id).map(|i| &i.program)
     }
@@ -504,7 +512,7 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     }
     let mut store = 370.0f32;
     let id = Id::unique("tools-news");
-    match (open, st.asking.says()) {
+    match (open, st.says()) {
         // What just happened may take more lines.
         (true, Some(says)) => {
             let mut end = parts::news(ui, id, r, 314.0, &says);
