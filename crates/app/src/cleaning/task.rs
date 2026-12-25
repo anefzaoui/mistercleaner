@@ -44,7 +44,8 @@ fn spawn<T: Send + 'static>(
             #[cfg(windows)]
             crate::win32::quiet_thread_errors();
             // Caught as the crash reports know (caught.rs): a failure here, no report.
-            let answer = crate::caught::catch(work).map_err(|payload| panic_text(payload.as_ref()));
+            let answer =
+                crate::caught::catch(work).map_err(|payload| crate::caught::text(&*payload));
             if let Err(why) = &answer {
                 tracing::error!("Custom Clean: {what} failed: a panic ({why})");
             }
@@ -56,15 +57,6 @@ fn spawn<T: Send + 'static>(
         tracing::error!("Custom Clean: no thread for {name}: {e}");
     }
     rx
-}
-
-/// A panic's message, when it has one.
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "no message".to_string())
 }
 
 /// This frame's answer from a task's channel. An ended channel is a failure, never "not yet".
