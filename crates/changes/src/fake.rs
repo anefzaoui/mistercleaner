@@ -148,6 +148,12 @@ struct FakeState {
     kept_apps: BTreeMap<String, (String, PackageInfo)>,
     /// Looking for an app by its family fails.
     apps_hidden: bool,
+    /// Reading an app by its full name fails.
+    apps_unreadable: bool,
+    /// Windows is at work on every app; none: it doesn't say.
+    at_work: Option<bool>,
+    /// How often the apps were read for one app, and for several at once.
+    app_reads: std::cell::Cell<(usize, usize)>,
     restore_points: Vec<String>,
     /// What became of a restore point cancelled while it was asked for.
     cancelled_point: CancelledPoint,
@@ -730,9 +736,25 @@ impl FakeSystem {
         self.state.borrow_mut().packages.remove(&package_id(id));
     }
 
+    /// Whether Windows says that it is at work on the apps; none: it can't say.
+    pub fn at_work(&self, says: Option<bool>) {
+        self.state.borrow_mut().at_work = says;
+    }
+
+    /// How often the apps were read, for one app and for several at once, since the last time this was
+    /// asked.
+    pub fn app_reads(&self) -> (usize, usize) {
+        self.state.borrow().app_reads.take()
+    }
+
     /// Whether looking for an app by its family fails.
     pub fn hide_apps(&self, hidden: bool) {
         self.state.borrow_mut().apps_hidden = hidden;
+    }
+
+    /// Whether reading an app by its full name fails.
+    pub fn no_app_read(&self, fails: bool) {
+        self.state.borrow_mut().apps_unreadable = fails;
     }
 
     /// Windows keeps an app's files, whether or not it told the account.
@@ -881,6 +903,11 @@ impl FakeSystem {
     /// Moves the clock.
     pub fn advance(&self, by: Duration) {
         self.state.borrow_mut().now_ms += by.as_millis() as u64;
+    }
+
+    /// Somebody sets the clock back.
+    pub fn set_back(&self, by: Duration) {
+        self.state.borrow_mut().now_ms -= by.as_millis() as u64;
     }
 
     /// The `n`-th next call of `op` (from 0) fails with `error`, and only that one.
@@ -1944,12 +1971,24 @@ impl System for FakeSystem {
     }
 
     fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
-        Ok(self
-            .state
-            .borrow()
-            .packages
-            .get(&package_id(package))
-            .cloned())
+        let st = self.state.borrow();
+        let (one, all) = st.app_reads.get();
+        st.app_reads.set((one + 1, all));
+        if st.apps_unreadable {
+            return Err(SysError::new(ErrorKind::Other, "no answer"));
+        }
+        Ok(st.packages.get(&package_id(package)).cloned())
+    }
+
+    fn packages(&self, packages: &[PackageId]) -> Vec<SysResult<Option<PackageInfo>>> {
+        let st = self.state.borrow();
+        let (one, all) = st.app_reads.get();
+        st.app_reads.set((one, all + 1));
+        let of = |p| match st.apps_unreadable {
+            true => Err(SysError::new(ErrorKind::Other, "no answer")),
+            false => Ok(st.packages.get(&package_id(p)).cloned()),
+        };
+        packages.iter().map(of).collect()
     }
 
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
@@ -1977,6 +2016,15 @@ impl System for FakeSystem {
         }
         let same = |p: &PackageInfo| p.family.as_deref().is_some_and(|f| fold(f) == fold(family));
         Ok(st.packages.values().any(same))
+    }
+
+    fn app_at_work(&self, _package: &PackageId) -> SysResult<bool> {
+        let says = self.state.borrow().at_work;
+        says.ok_or_else(|| SysError::new(ErrorKind::Unsupported, "Windows doesn't say"))
+    }
+
+    fn app_kept(&self, family: &str) -> SysResult<bool> {
+        Ok(self.state.borrow().kept_apps.contains_key(&fold(family)))
     }
 
     fn register_app(&mut self, family: &str) -> SysResult<()> {

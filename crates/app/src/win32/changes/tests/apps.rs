@@ -13,8 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    Change, Config, Engine, EngineError, PackageId, PackageKind, Recovery, Side, State, SysError,
-    System, UndoOptions,
+    Change, Config, Engine, EngineError, PackageId, PackageKind, Recovery, RegKey, RegRoot,
+    RegValue, Side, State, Status, SysError, System, UndoOptions,
 };
 
 use super::super::Win32System;
@@ -22,26 +22,8 @@ use super::super::Win32System;
 /// Never on a person's PC, whatever is asked: only where the machine itself says that it is a
 /// Hyper-V one.
 fn in_a_test_machine() {
-    let key = mcl_changes::RegKey::new(
-        mcl_changes::RegRoot::LocalMachine,
-        r"HARDWARE\DESCRIPTION\System\BIOS",
-    );
-    let read = |name: &str| {
-        let value = Win32System::new().reg_value(&key, name).ok().flatten();
-        let units = value.map(|v| v.data).unwrap_or_default();
-        let units: Vec<u16> = (units.as_chunks::<2>().0.iter())
-            .map(|b| u16::from_le_bytes(*b))
-            .collect();
-        String::from_utf16_lossy(&units)
-            .trim_end_matches('\0')
-            .to_owned()
-    };
-    assert_eq!(
-        (
-            read("SystemManufacturer").as_str(),
-            read("SystemProductName").as_str()
-        ),
-        ("Microsoft Corporation", "Virtual Machine"),
+    assert!(
+        crate::win32::in_a_virtual_machine(),
         "only in a test machine"
     );
 }
@@ -165,6 +147,111 @@ fn vm_only_remove() {
     println!("NOT KILLED\t{report:?}");
 }
 
+/// Tries to put back every app the journal has as removed, one by one, with the rights this runs with:
+/// one line each, with what Windows says that it keeps, what it answered and whether the app is there.
+/// Which of them come back is what this measures: none has to.
+#[test]
+#[ignore = "changes the machine's apps: only in a test machine"]
+fn vm_each_is_tried_to_be_put_back() {
+    in_a_test_machine();
+    let (mut engine, _) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
+    let mut gone = Vec::new();
+    for batch in engine.batches() {
+        for s in batch.steps.values().filter(|s| s.status == Status::Done) {
+            gone.extend(family(&s.step.old).map(|f| (batch.id, s.seq, f.to_owned())));
+        }
+    }
+    for (batch, seq, family) in &gone {
+        let before = engine.system().has_app(family);
+        let kept = engine.system().app_kept(family);
+        let began = std::time::Instant::now();
+        let back = engine.undo_change(*batch, *seq, UndoOptions::default());
+        let took = began.elapsed().as_millis();
+        let there = engine.system().has_app(family);
+        println!(
+            "TRY\t{family}\tthere before {before:?}\tkept {kept:?}\t{took} ms\t{back:?}\tthere {there:?}"
+        );
+    }
+    println!("END\t{}", gone.len());
+}
+
+/// The entry of an older batch: a program that doesn't start with Windows, as Startup writes it.
+fn older_entry() -> (RegKey, &'static str) {
+    let run = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    (RegKey::new(RegRoot::CurrentUser, run), "MclMadeUp")
+}
+
+/// Before the power goes: an older batch in the same journal, which nothing after it may touch.
+#[test]
+#[ignore = "writes to the machine's registry: only in a test machine"]
+fn vm_cut_an_older_batch() {
+    in_a_test_machine();
+    let (mut engine, _) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
+    let (key, name) = older_entry();
+    let off = Change::SetValue {
+        key,
+        name: name.to_owned(),
+        value: RegValue {
+            kind: RegValue::BINARY,
+            data: vec![3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+        },
+    };
+    let preview = engine.preview("Startup", vec![off]);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .unwrap_or_else(|e| panic!("{e}"));
+    println!("OLDER\t{report:?}");
+    assert_eq!(report.done, [1]);
+}
+
+/// Puts back the app of the last removal in the journal.
+#[test]
+#[ignore = "changes the machine's apps: only in a test machine"]
+fn vm_cut_put_back() {
+    in_a_test_machine();
+    let (mut engine, _) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
+    let last = engine.batches().last().expect("a batch");
+    let step = last.steps.values().next_back().expect("a step");
+    let app = matches!(step.step.change, Change::RemovePackage { .. });
+    assert!(app, "not an app: {step:?}");
+    let (batch, seq) = (last.id, step.seq);
+    let back = engine.undo_change(batch, seq, UndoOptions::default());
+    println!("PUT BACK\t{batch}\t{seq}\t{back:?}");
+}
+
+/// After the power went: what the journal says of each change, and what Windows has. One line each,
+/// for the host to compare; `END` says that all were told.
+#[test]
+#[ignore = "looks at the machine's apps: only in a test machine"]
+fn vm_cut_what_is_said() {
+    in_a_test_machine();
+    let (engine, recovery) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
+    println!("FOUND\t{recovery:?}");
+    let mut told = 0;
+    for batch in engine.batches() {
+        for s in batch.steps.values() {
+            let status = match &s.status {
+                Status::Unknown(_) => "Unknown".to_owned(),
+                other => format!("{other:?}"),
+            };
+            let there = match family(&s.step.old) {
+                Some(family) => format!("app {:?}", engine.system().has_app(family)),
+                None => {
+                    let (key, name) = older_entry();
+                    let now = engine.system().reg_value(&key, name).map(State::Value);
+                    format!("value {:?}", now.map(|now| now == s.step.new))
+                }
+            };
+            println!(
+                "SAID\t{}\t{}\t{status}\tlooked {}\tundoing {}\t{there}",
+                batch.id, s.seq, s.looked, s.undoing
+            );
+            told += 1;
+        }
+    }
+    println!("END\t{told}");
+}
+
 /// Mister Cleaner killed while Windows removes the first of several apps: the journal speaks of
 /// that one alone, and the next start says of it what is true.
 #[test]
@@ -189,8 +276,8 @@ fn vm_a_kill_in_the_middle() {
     }
     child.kill().unwrap();
     child.wait().unwrap();
-    // Right after, and once Windows has had the time to end what it was asked.
-    for (n, wait) in [0, 30].into_iter().enumerate() {
+    // Right after, once Windows has had the time to end what it was asked, and when it is settled.
+    for (n, wait) in [0, 30, 11 * 60].into_iter().enumerate() {
         std::thread::sleep(Duration::from_secs(wait));
         let (engine, recovery) = open(&folder).unwrap_or_else(|e| panic!("{e}"));
         println!("START {n}\t{recovery:?}");
@@ -200,12 +287,15 @@ fn vm_a_kill_in_the_middle() {
             println!("STEP {n}\t{}\t{:?}\tlooked {}", s.seq, s.status, s.looked);
         }
         assert_eq!(steps.len(), 1, "only the app Windows was asked about");
+        let open = matches!(steps[0].status, Status::Unknown(_));
+        assert!(n < 2 || !open, "it stays unknown for good");
         for (i, change) in changes.iter().enumerate() {
             let Change::RemovePackage { package } = change else {
                 unreachable!("only apps");
             };
             let there = engine.system().package(package).map(|p| p.is_some());
-            println!("THERE {n}\t{}\t{there:?}", i + 1);
+            let at_work = engine.system().app_at_work(package);
+            println!("THERE {n}\t{}\t{there:?}\tat work {at_work:?}", i + 1);
             assert!(i == 0 || there == Ok(true), "nobody asked for it to go");
         }
     }

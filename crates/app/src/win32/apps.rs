@@ -23,6 +23,7 @@ use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeNam
 use super::{OsWin, icon, system_dir, with_com};
 
 mod linux;
+mod program;
 pub mod removal;
 
 /// `RoGetActivationFactory` (roapi.h): a WinRT class's factory by the class's name.
@@ -263,13 +264,21 @@ fn read(p: &WinPackage, windows: Option<&Path>, around: &Around) -> Result<Packa
             // Before Windows 10 1607 there is no such question.
             Err(_) => Signed::Unread,
         },
+        from_store: is_from_store(p.SignatureKind()),
         part,
         additions: Added::of(around.added.as_ref(), &family),
         linux: around.linux.of(&family),
+        program: program::of(folder.as_deref()),
         place: place(folder.as_deref(), windows),
         folder,
         full_name,
     })
+}
+
+/// Whether Windows says that a package came from the Store: one a person or a company put there says
+/// something else. None when Windows can't say: it may be such a one, and isn't said to be.
+fn is_from_store(signed: Result<PackageSignatureKind>) -> Option<bool> {
+    signed.ok().map(|kind| kind == PackageSignatureKind::Store)
 }
 
 /// Whether `folder` is inside `windows` (Windows' own folder, canonical), both as the file system
@@ -286,6 +295,17 @@ fn place(folder: Option<&Path>, windows: Option<&Path>) -> Place {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_what_windows_says_so_of_is_from_the_store() {
+        use windows::ApplicationModel::PackageSignatureKind as Kind;
+        assert_eq!(super::is_from_store(Ok(Kind::Store)), Some(true));
+        for other in [Kind::None, Kind::Developer, Kind::Enterprise, Kind::System] {
+            assert_eq!(super::is_from_store(Ok(other)), Some(false), "{other:?}");
+        }
+        let error = windows::core::Error::from_hresult(windows::core::HRESULT(-1));
+        assert_eq!(super::is_from_store(Err(error)), None);
+    }
+
     use super::*;
 
     /// The way to the package manager works on this Windows, without reading this PC's own list:

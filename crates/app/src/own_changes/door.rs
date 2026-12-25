@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use mcl_changes::{
     Action, BatchReport, BatchView, Change, Config, Engine, EngineError, ErrorKind, Exclusions,
-    JournalError, Preview, Recovery, RegRoot, RunProgress, Step, SysError, System, UndoError,
-    UndoOptions,
+    JournalError, PackageKind, Preview, Recovery, RegRoot, RunProgress, Step, SysError, System,
+    UndoError, UndoOptions,
 };
 
 /// What a page changes of the account's own.
@@ -32,7 +32,6 @@ pub enum Act {
     #[cfg_attr(not(test), expect(dead_code, reason = "Registry's fixing (#20)"))]
     FixRegistry,
     /// Debloat > Apps: this account's Store apps.
-    #[cfg_attr(not(test), expect(dead_code, reason = "removing apps (#30)"))]
     RemoveApps,
 }
 
@@ -64,8 +63,9 @@ impl Act {
     pub fn allows(self, change: &Change) -> bool {
         match self {
             Act::SwitchStartup => is_startup_record(change),
-            // Each brings its list with the page that needs it.
-            Act::FixRegistry | Act::RemoveApps => false,
+            Act::RemoveApps => is_store_app(change),
+            // It brings its list with the page that needs it.
+            Act::FixRegistry => false,
         }
     }
 }
@@ -81,6 +81,10 @@ fn is_startup_record(change: &Change) -> bool {
         }
         _ => false,
     }
+}
+
+fn is_store_app(change: &Change) -> bool {
+    matches!(change, Change::RemovePackage { package } if package.kind == PackageKind::Store)
 }
 
 /// Why an act can't start here.
@@ -179,7 +183,7 @@ impl From<EngineError> for Failure {
         match e {
             EngineError::Raised => Failure::Raised,
             EngineError::Insecure(_) => Failure::Insecure(words),
-            EngineError::Journal(JournalError::Busy) => Failure::InUse,
+            EngineError::InUse(_) | EngineError::Journal(JournalError::Busy) => Failure::InUse,
             EngineError::Journal(JournalError::Corrupt { .. }) => Failure::Damaged(words),
             _ => Failure::Other(words),
         }
@@ -384,8 +388,8 @@ impl<S: System> Own<S> {
     }
 }
 
-/// What Registry's fixing and removing apps need besides.
-#[cfg_attr(not(test), expect(dead_code, reason = "their pages (#20, #30)"))]
+/// What Registry's fixing needs besides.
+#[cfg_attr(not(test), expect(dead_code, reason = "its page (#20)"))]
 impl<S: System> Own<S> {
     /// All of `batch`, the last first; nothing when it isn't one of this act's.
     pub fn undo_batch(&mut self, batch: u64, options: UndoOptions) -> mcl_changes::UndoReport {
@@ -397,7 +401,7 @@ impl<S: System> Own<S> {
     }
 
     /// Where the copies are that an undo needs, to compare with.
-    #[expect(dead_code, reason = "their pages (#20, #30)")]
+    #[expect(dead_code, reason = "its page (#20)")]
     pub fn holding_dir(&self) -> &std::path::Path {
         self.engine.holding_dir()
     }
@@ -428,7 +432,6 @@ pub(super) fn this_accounts() -> Result<(crate::win32::changes::Win32System, Con
 /// For an act with a thread of its own: the engine, open until it is dropped, and what a crash had
 /// cut. Refused while the act is closed or another page is at work. Never on the window's thread.
 #[cfg(all(windows, not(test)))]
-#[expect(dead_code, reason = "Registry's fixing (#20) and removing apps (#30)")]
 pub fn here(act: Act) -> Result<(Own<crate::win32::changes::Win32System>, Recovery), Failure> {
     let place = Place::take(act, closed(act), &ONE, || {})?;
     let (system, config) = this_accounts()?;
@@ -442,9 +445,19 @@ pub fn tried(
     dir: &std::path::Path,
     system: mcl_changes::fake::FakeSystem,
 ) -> (Own<mcl_changes::fake::FakeSystem>, Recovery) {
+    try_there(act, dir, system).expect("the engine opens")
+}
+
+/// For tests: [`tried`], and why the engine didn't open.
+#[cfg(test)]
+pub fn try_there(
+    act: Act,
+    dir: &std::path::Path,
+    system: mcl_changes::fake::FakeSystem,
+) -> Result<(Own<mcl_changes::fake::FakeSystem>, Recovery), Failure> {
     let one = Box::leak(Box::new(One::new()));
-    let place = Place::take(act, None, one, || {}).expect("a place of its own");
-    Own::open(place, system, made_up_config(dir)).expect("the engine opens")
+    let place = Place::take(act, None, one, || {})?;
+    Ok(Own::open(place, system, made_up_config(dir))?)
 }
 
 #[cfg(test)]

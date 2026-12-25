@@ -236,7 +236,8 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
     (
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
-         isn't in their folder, or is an empty picture, so there is none to read",
+         isn't in their folder, or is an empty picture, so there is none to read; and an app \
+         removed earlier, once Windows has deleted its files, has none left",
     ),
 ];
 

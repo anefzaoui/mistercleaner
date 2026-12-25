@@ -431,10 +431,12 @@ fn body(
     pressed
 }
 
-/// One of the box's buttons; whether it was pressed.
-fn press(ui: &Ui, r: Rect, id: Id, label: &str, primary: bool, on: bool) -> bool {
+/// One of the box's buttons, or one like them on a page; whether it was pressed.
+pub fn press(ui: &Ui, r: Rect, id: Id, label: &str, primary: bool, on: bool) -> bool {
     let t = theme::get();
-    let resp = ui.interact(r, id, Sense::click());
+    // One that is off takes no click.
+    let sense = if on { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(r, id, sense);
     resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, on, label));
     let (bg, fg, border) = match (on, primary, resp.hovered()) {
         (false, _, _) => (t.action_off_bg, t.action_off_text, t.action_off_bg),

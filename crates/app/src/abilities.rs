@@ -28,9 +28,10 @@ pub const SWITCH_STARTUP: bool = false;
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
 
-/// Removing Store apps (Debloat > Apps). No page has a button for it.
+/// Removing Store apps (Debloat > Apps). The page and whatever starts a removal both ask it
+/// (`pages/debloat/work.rs`); while it is `false`, only a build for trying does it, in a virtual
+/// machine.
 pub const REMOVE_APPS: bool = false;
-const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
@@ -48,6 +49,14 @@ mod tests {
     use super::*;
     use crate::nav::target;
     use crate::pages::{PageState, show};
+
+    /// Removing apps is closed for everyone. The change that opens it edits this test, and says
+    /// there what the test machines have shown (#30).
+    #[test]
+    fn removing_apps_is_closed() {
+        let open = REMOVE_APPS;
+        assert!(!open, "removing apps isn't open yet");
+    }
 
     /// Whether something takes a click where the page `id` draws `label`, right of and below `from`.
     fn takes_a_click(id: &str, label: &str, from: Pos2) -> bool {

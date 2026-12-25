@@ -3975,6 +3975,17 @@ impl System for Win32System {
         }
     }
 
+    fn packages(&self, packages: &[PackageId]) -> Vec<SysResult<Option<PackageInfo>>> {
+        let store = |p: &&PackageId| p.kind == PackageKind::Store;
+        let names: Vec<&str> = packages.iter().filter(store).map(|p| &*p.id).collect();
+        let mut read = removal::installed_all(&names).into_iter();
+        let of = |p: &PackageId| match p.kind {
+            PackageKind::Store => read.next().expect("one answer for each"),
+            _ => self.package(p),
+        };
+        packages.iter().map(of).collect()
+    }
+
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         match package.kind {
             PackageKind::Store => removal::remove(&package.id),
@@ -3984,6 +3995,14 @@ impl System for Win32System {
 
     fn has_app(&self, family: &str) -> SysResult<bool> {
         removal::has(family)
+    }
+
+    fn app_at_work(&self, package: &PackageId) -> SysResult<bool> {
+        removal::at_work(&package.id)
+    }
+
+    fn app_kept(&self, family: &str) -> SysResult<bool> {
+        removal::kept(family)
     }
 
     fn register_app(&mut self, family: &str) -> SysResult<()> {

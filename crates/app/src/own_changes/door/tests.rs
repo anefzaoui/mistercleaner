@@ -83,13 +83,20 @@ fn a_closed_door_lets_nobody_in() {
     assert!(Place::take(Act::FixRegistry, None, &T, || {}).is_ok());
 }
 
-/// Each act has a list of its own; one that has none yet is refused everything.
+/// Each act has a list of its own; one that has none yet is refused everything. A program with an
+/// uninstaller of its own isn't an app.
 #[test]
 fn an_act_makes_only_what_is_on_its_own_list() {
     let app = Change::RemovePackage {
         package: PackageId {
             kind: PackageKind::Store,
             id: "Example_1.0.0.0_x64__0000000000000".into(),
+        },
+    };
+    let program = Change::RemovePackage {
+        package: PackageId {
+            kind: PackageKind::Desktop,
+            id: "Example".into(),
         },
     };
     let entry = Change::DeleteKey {
@@ -104,9 +111,10 @@ fn an_act_makes_only_what_is_on_its_own_list() {
         (Act::FixRegistry, &app, false),
         (Act::RemoveApps, &own, false),
         (Act::RemoveApps, &entry, false),
-        // Until these acts bring their lists.
+        (Act::RemoveApps, &app, true),
+        (Act::RemoveApps, &program, false),
+        // Until this act brings its list.
         (Act::FixRegistry, &entry, false),
-        (Act::RemoveApps, &app, false),
     ] {
         assert_eq!(act.allows(change), may, "{act:?}: {change:?}");
         let dir = tempfile::tempdir().unwrap();

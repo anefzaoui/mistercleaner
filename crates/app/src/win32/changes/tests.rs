@@ -2186,11 +2186,20 @@ impl System for Probe {
     fn package(&self, package: &PackageId) -> SysResult<Option<mcl_changes::PackageInfo>> {
         self.sys.package(package)
     }
+    fn packages(&self, all: &[PackageId]) -> Vec<SysResult<Option<mcl_changes::PackageInfo>>> {
+        self.sys.packages(all)
+    }
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.sys.remove_package(package)
     }
     fn has_app(&self, family: &str) -> SysResult<bool> {
         self.sys.has_app(family)
+    }
+    fn app_at_work(&self, package: &PackageId) -> SysResult<bool> {
+        self.sys.app_at_work(package)
+    }
+    fn app_kept(&self, family: &str) -> SysResult<bool> {
+        self.sys.app_kept(family)
     }
     fn register_app(&mut self, family: &str) -> SysResult<()> {
         self.sys.register_app(family)
@@ -2336,12 +2345,13 @@ fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegK
     }
 }
 
-/// Nothing outside the tests cleans or deletes for good yet: Run Cleaner (#19) is built in steps,
-/// and the step that puts it behind its button changes this test. The engine is opened in one place
+/// Nothing outside the tests cleans or deletes for good yet, and no app is removed past the engine:
+/// Run Cleaner (#19) is built in steps, and the step that puts it behind its button changes this
+/// test. The engine is opened in one place
 /// only, `own_changes/door.rs`, and nobody gets there without asking whether the act is closed.
 #[test]
 fn nothing_starts_a_clean_yet() {
-    const STARTS: [&str; 7] = [
+    const STARTS: [&str; 9] = [
         "Engine::open",
         "Change::Clean",
         ".purge(",
@@ -2349,6 +2359,8 @@ fn nothing_starts_a_clean_yet() {
         ".purge_batch_counted(",
         "deleting_at_once(",
         ".purge_orphaned(",
+        "removal::remove",
+        "RemovePackageAsync",
     ];
     let starts = |source: &str| STARTS.into_iter().find(|s| source.contains(s));
     assert_eq!(
@@ -2381,7 +2393,7 @@ fn nothing_starts_a_clean_yet() {
     // The plan of a clean names its changes and starts nothing: that one text, in that one file.
     let plan = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cleaning/plan.rs");
     let plan = plan.canonicalize().expect("the plan's source");
-    let (mut doors, mut plans) = (0, 0);
+    let (mut doors, mut plans, mut removals) = (0, 0, 0);
     for file in found {
         let source = std::fs::read_to_string(&file).expect("source");
         let source = source.replace("\r\n", "\n");
@@ -2411,12 +2423,20 @@ fn nothing_starts_a_clean_yet() {
         } else if file.canonicalize().expect("source") == plan {
             plans += 1;
             source.replacen("Change::Clean", "", 1)
+        } else if file.ends_with("app/src/win32/changes.rs") {
+            // A Store app goes only by the engine's own hand, and by one call to Windows.
+            removals += 1;
+            source.replacen("removal::remove(&package.id)", "", 1)
+        } else if file.ends_with("app/src/win32/apps/removal.rs") {
+            removals += 1;
+            source.replacen(".RemovePackageAsync(", "", 1)
         } else {
             source
         };
         assert_eq!(starts(&source), None, "{}", file.display());
     }
     assert_eq!((doors, plans), (1, 1), "one door, and one plan");
+    assert_eq!(removals, 2, "the engine's removal of an app, and the call");
 }
 
 /// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again

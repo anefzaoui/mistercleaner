@@ -355,8 +355,52 @@ fn an_app_found_gone_stays_so_after_a_try_that_was_cut() {
     drop(engine);
     let (engine, recovery) = theirs(&env);
     assert_eq!(recovery.found, [(batch, 1, Found::NotUndone)]);
+    drop(engine);
+    // Nor does one that couldn't be looked at right after.
+    let (mut engine, _) = theirs(&env);
+    env.fake.crash_before(Op::RegisterApp);
+    let crash = std::panic::AssertUnwindSafe(|| undo(&mut engine, false));
+    assert!(std::panic::catch_unwind(crash).is_err());
+    drop(engine);
+    env.fake.no_app_read(true);
+    drop(theirs(&env));
+    env.fake.no_app_read(false);
+    let (engine, _) = theirs(&env);
     let step = &engine.batches().last().expect("a batch").steps[&1];
     assert_eq!((&step.status, step.looked), (&Status::Done, true));
+}
+
+/// The crash cut its way back, and Windows couldn't be asked at the next start: what isn't known is
+/// whether it is back, never whether it was removed.
+#[test]
+fn a_put_back_that_was_cut_and_unread_is_settled_as_one() {
+    for back in [true, false] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let batch = run(&mut engine, vec![first]).batch.expect("batch");
+        env.fake.crash_before(Op::RegisterApp);
+        let crash = std::panic::AssertUnwindSafe(|| undo(&mut engine, false));
+        assert!(std::panic::catch_unwind(crash).is_err());
+        drop(engine);
+        env.fake.no_app_read(true);
+        let (engine, _) = theirs(&env);
+        let step = &engine.batches().last().expect("a batch").steps[&1];
+        assert!(matches!(step.status, Status::Unknown(_)) && step.undoing);
+        drop(engine);
+        env.fake.no_app_read(false);
+        if back {
+            env.fake.put_package(&one, info("One", Back::Here));
+        }
+        let (engine, recovery) = theirs(&env);
+        let (found, then) = match back {
+            true => (Found::Undone, Status::Undone),
+            false => (Found::NotUndone, Status::Done),
+        };
+        assert_eq!(recovery.found, [(batch, 1, found)]);
+        let step = &engine.batches().last().expect("a batch").steps[&1];
+        assert_eq!((&step.status, step.undoing), (&then, false));
+    }
 }
 
 /// Whether it is back is read from Windows, whatever the call said.
@@ -624,8 +668,341 @@ fn a_crash_is_settled_by_whether_the_app_is_there() {
         };
         assert_eq!(theirs(&env).1.found, [(1, 1, found)]);
     }
-    // Still there long after: told once, as what it is.
+    // Still there long after: the computer may have been off meanwhile, and Windows goes on only now.
     let (env, _) = crashed(false);
     env.fake.advance(HOURS);
+    let (_, recovery) = theirs(&env);
+    assert!(
+        matches!(recovery.found[..], [(1, 1, Found::Unknown(_))]),
+        "{recovery:?}"
+    );
+}
+
+/// The ten minutes after a crash count from the first look, however long the computer was off before
+/// it. That look is kept: a second start doesn't begin them anew, and what Windows says it is at work
+/// on is never over.
+#[test]
+fn the_ten_minutes_count_from_the_first_look_after_a_crash() {
+    use std::time::Duration;
+    let minutes = |n: u64| Duration::from_secs(60 * n);
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (engine, _) = theirs(&env);
+    let preview = engine.preview("Apps", vec![first]);
+    env.fake.crash_before(Op::RemovePackage);
+    run_crashing(engine, &preview);
+    env.fake.at_work(Some(false));
+    env.fake.advance(HOURS);
+    let (engine, _) = theirs(&env);
+    assert!(matches!(status(&engine, 1), Status::Unknown(_)));
+    drop(engine);
+    for _ in 0..3 {
+        env.fake.advance(minutes(3));
+        let (engine, recovery) = theirs(&env);
+        assert!(recovery.found.is_empty(), "{recovery:?}");
+        assert!(matches!(status(&engine, 1), Status::Unknown(_)));
+    }
+    env.fake.advance(minutes(2));
+    env.fake.at_work(Some(true));
+    assert!(theirs(&env).1.found.is_empty());
+    env.fake.at_work(Some(false));
+    assert_eq!(theirs(&env).1.found, [(1, 1, Found::NotApplied)]);
+    assert!(env.fake.has_package(&one));
+}
+
+/// The journal keeps "undone" of an app that was put back and is gone again, whoever removed it. It can
+/// be put back again, as long as Windows says that it isn't there, and only by its last removal.
+#[test]
+fn an_app_put_back_and_gone_again_can_be_put_back_again() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let no = UndoOptions::default();
+    run(&mut engine, vec![first.clone()]);
+    engine.undo_change(1, 1, no).expect("put back");
+    assert_eq!(engine.undo_change(1, 1, no), Err(UndoError::AlreadyUndone));
+
+    env.fake.take_package(&one);
+    // What can't be looked at isn't called gone.
+    env.fake.hide_apps(true);
+    let unread = engine.undo_change(1, 1, no);
+    assert!(matches!(unread, Err(UndoError::System(_))), "{unread:?}");
+    assert_eq!(status(&engine, 1), Status::Undone);
+    env.fake.hide_apps(false);
+    // An undo of the whole batch isn't asked for the app again.
+    let whole = undo(&mut engine, false);
+    assert!(whole.undone.is_empty() && !env.fake.has_package(&one));
+
+    engine.undo_change(1, 1, no).expect("put back again");
+    assert!(env.fake.has_package(&one));
+    assert_eq!(status(&engine, 1), Status::Undone);
+
+    // It fails: the app is gone, and nobody says that it was removed here.
+    env.fake.take_package(&one);
+    let refused = SysError::new(ErrorKind::Other, "no");
+    env.fake.fail(Op::RegisterApp, 0, refused);
+    assert!(engine.undo_change(1, 1, no).is_err());
+    let step = |e: &Engine<FakeSystem>| {
+        let s = &e.batch(1).expect("batch").steps[&1];
+        (s.status.clone(), s.looked)
+    };
+    assert_eq!(step(&engine), (Status::Done, true));
+    engine.undo_change(1, 1, no).expect("put back at last");
+    assert_eq!(status(&engine, 1), Status::Undone);
+
+    // Removed by a newer batch: that one is the one to take back.
+    run(&mut engine, vec![first]);
+    let newer = Err(UndoError::Conflict { batch: 2, seq: 1 });
+    assert_eq!(engine.undo_change(1, 1, no), newer);
+    engine.undo_change(2, 1, no).expect("the newer one");
+    env.fake.take_package(&one);
+    assert_eq!(engine.undo_change(1, 1, no), newer);
+    engine.undo_change(2, 1, no).expect("the newer one again");
+}
+
+/// Written down as not removed, and gone after all: our own request may have done it, so there is the
+/// same way back, and a crash in the middle of it is settled as any other.
+#[test]
+fn an_app_not_removed_that_is_gone_has_its_way_back() {
+    for dies in [false, true] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+        env.fake.fail(Op::RemovePackage, 0, late);
+        run(&mut engine, vec![first]);
+        drop(engine);
+        env.fake.at_work(Some(false));
+        env.fake.advance(HOURS);
+        let (mut engine, _) = theirs(&env);
+        assert_eq!(status(&engine, 1), Status::Failed { partial: false });
+        let no = UndoOptions::default();
+        assert_eq!(engine.undo_change(1, 1, no), Err(UndoError::NothingToUndo));
+        env.fake.take_package(&one);
+        if dies {
+            env.fake.crash_before(Op::RegisterApp);
+            let died = catch_unwind(AssertUnwindSafe(|| engine.undo_change(1, 1, no)));
+            assert!(died.is_err(), "it was to die");
+            drop(engine);
+            engine = theirs(&env).0;
+            let s = &engine.batch(1).expect("batch").steps[&1];
+            assert_eq!((&s.status, s.looked), (&Status::Done, true));
+        }
+        engine.undo_change(1, 1, no).expect("put back");
+        assert!(env.fake.has_package(&one));
+        assert_eq!(status(&engine, 1), Status::Undone);
+    }
+}
+
+/// Windows can't be asked right after the try: the app was gone before it, so it is gone as far as is
+/// known, and nobody is said to be still removing it.
+#[test]
+fn a_put_back_again_that_cant_be_looked_at_isnt_a_removal_not_known() {
+    for stayed in [false, true] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let no = UndoOptions::default();
+        if stayed {
+            let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+            env.fake.fail(Op::RemovePackage, 0, late);
+            run(&mut engine, vec![first]);
+            drop(engine);
+            env.fake.at_work(Some(false));
+            env.fake.advance(HOURS);
+            engine = theirs(&env).0;
+            assert_eq!(status(&engine, 1), Status::Failed { partial: false });
+        } else {
+            run(&mut engine, vec![first]);
+            engine.undo_change(1, 1, no).expect("put back");
+        }
+        env.fake.take_package(&one);
+        // Neither by its family nor by its full name.
+        env.fake.before_op(Op::RegisterApp, 0, |f| {
+            f.hide_apps(true);
+            f.no_app_read(true);
+        });
+        assert!(engine.undo_change(1, 1, no).is_err());
+        let step = |e: &Engine<FakeSystem>| {
+            let s = &e.batch(1).expect("batch").steps[&1];
+            (s.status.clone(), s.looked)
+        };
+        assert_eq!(step(&engine), (Status::Done, true), "stayed: {stayed}");
+        drop(engine);
+        // The next start reads the same.
+        env.fake.hide_apps(false);
+        env.fake.no_app_read(false);
+        assert_eq!(step(&theirs(&env).0), (Status::Done, true));
+    }
+}
+
+/// One batch with a file, a value of the registry that Windows couldn't put on the disk, and an app,
+/// then the power goes: each is judged by its own kind, and none holds another back.
+/// A guard, not a fault that was found.
+#[test]
+fn a_cut_after_a_file_a_value_and_an_app_is_judged_by_kind() {
+    for went in [false, true] {
+        let env = Env::new();
+        let junk = r"D:\Users\me\AppData\Local\Temp\junk.tmp";
+        env.fake.put_dir(p(junk).parent().expect("a folder"));
+        env.fake.put_file(&p(junk), 5);
+        let key = hkcu(r"Software\Cut");
+        env.fake.put_value(&key, "v", crate::RegValue::dword(1));
+        env.fake.registry_written();
+        let (one, removal) = app(&env, "One", Back::Here);
+        let changes = vec![
+            Change::Clean {
+                path: p(junk),
+                root: p(r"D:\Users\me\AppData\Local\Temp"),
+            },
+            Change::SetValue {
+                key: key.clone(),
+                name: "v".to_owned(),
+                value: crate::RegValue::dword(2),
+            },
+            removal,
+        ];
+        let (engine, _) = theirs(&env);
+        let preview = engine.preview("Test", changes);
+        for i in preview.items() {
+            assert_eq!(i.action, Action::Apply, "{}", i.text());
+        }
+        let no = SysError::new(ErrorKind::Other, "the disk said no");
+        env.fake.fail(Op::FlushKey, 0, no);
+        env.fake.crash_before(Op::RemovePackage);
+        run_crashing(engine, &preview);
+        env.fake.power_cut();
+        if went {
+            // Windows had been asked, and went on.
+            env.fake.take_package(&one);
+        }
+        env.fake.at_work(Some(false));
+        let (mut engine, recovery) = theirs(&env);
+        // The file was held before the cut, and nothing has to be found out about it.
+        assert_eq!(status(&engine, 1), Status::Done);
+        assert!(!exists(&env, &p(junk)));
+        // The value: as the disk has it, the old one.
+        assert_eq!(status(&engine, 2), Status::Failed { partial: false });
+        assert_eq!(env.fake.value(&key, "v"), Some(crate::RegValue::dword(1)));
+        // The app: by whether it is there, and never "not removed" at once.
+        match went {
+            true => assert_eq!(status(&engine, 3), Status::Done),
+            false => assert!(matches!(status(&engine, 3), Status::Unknown(_))),
+        }
+        assert_eq!(env.fake.has_package(&one), !went);
+        assert_eq!(recovery.found.len(), 2, "{recovery:?}");
+        // What is settled comes back; the app that isn't known yet is left alone.
+        let report = undo(&mut engine, false);
+        assert!(exists(&env, &p(junk)));
+        assert!(env.fake.has_package(&one));
+        assert_eq!(report.undone.contains(&(1, 3)), went, "{report:?}");
+    }
+}
+
+/// Reading the apps takes Windows a second or two: once for a whole preview, and in a run once at its
+/// start, then each app right before it goes and after.
+#[test]
+fn the_apps_are_read_once_for_a_preview_and_again_before_each_goes() {
+    let env = Env::new();
+    let changes: Vec<Change> = (0..5)
+        .map(|n| app(&env, &format!("App{n}"), Back::Store).1)
+        .collect();
+    let (mut engine, _) = theirs(&env);
+    env.fake.app_reads();
+    let preview = engine.preview("Apps", changes);
+    assert_eq!(env.fake.app_reads(), (0, 1));
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.done, [1, 2, 3, 4, 5]);
+    assert_eq!(env.fake.app_reads(), (2 * 5, 1));
+}
+
+/// What was read at the start of a run isn't what counts: an app others came to need meanwhile stays,
+/// and so does one that changed.
+#[test]
+fn an_app_that_changes_while_the_ones_before_it_go_stays() {
+    for needed in [true, false] {
+        let env = Env::new();
+        let (_, first) = app(&env, "One", Back::Store);
+        let (two, second) = app(&env, "Two", Back::Store);
+        let (mut engine, _) = theirs(&env);
+        let preview = engine.preview("Apps", vec![first, second]);
+        let (id, mut now) = (two.clone(), info("Two", Back::Store));
+        match needed {
+            true => now.needed = true,
+            false => now.version = "1.0 changed".to_owned(),
+        }
+        env.fake
+            .before_op(Op::RemovePackage, 0, move |f| f.put_package(&id, now));
+        let report = engine.run(&preview, &mut yes).expect("runs");
+        assert_eq!(report.done, [1]);
+        let why = match needed {
+            true => Left::Needed,
+            false => Left::Changed,
+        };
+        assert_eq!(report.left, [(2, why)]);
+        assert!(env.fake.has_package(&two));
+    }
+}
+
+/// An app that is still there after a crash is "not removed" ten minutes after the next start saw it,
+/// also when the clock was set back meanwhile; never unknown for good, and never "removed".
+#[test]
+fn an_app_that_is_still_there_is_settled_after_ten_minutes() {
+    use std::time::Duration;
+    let minutes = |n: u64| Duration::from_secs(60 * n);
+    for back in [false, true] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+        env.fake.fail(Op::RemovePackage, 0, late);
+        run(&mut engine, vec![first]);
+        drop(engine);
+        env.fake.at_work(Some(false));
+        env.fake.advance(minutes(9));
+        assert!(theirs(&env).1.found.is_empty());
+        match back {
+            false => env.fake.advance(minutes(2)),
+            true => env.fake.set_back(minutes(60 * 24)),
+        }
+        let (engine, recovery) = theirs(&env);
+        assert_eq!(recovery.found, [(1, 1, Found::NotApplied)]);
+        assert_eq!(status(&engine, 1), Status::Failed { partial: false });
+        assert!(env.fake.has_package(&one));
+    }
+}
+
+/// A removal that is really still running isn't called over, however long it takes; where Windows
+/// can't say, an hour has to do.
+#[test]
+fn a_removal_windows_is_still_at_isnt_called_over() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+    env.fake.fail(Op::RemovePackage, 0, late);
+    run(&mut engine, vec![first]);
+    drop(engine);
+    env.fake.at_work(Some(true));
+    env.fake.advance(HOURS);
+    let (engine, recovery) = theirs(&env);
+    assert!(recovery.found.is_empty(), "{recovery:?}");
+    assert!(matches!(status(&engine, 1), Status::Unknown(_)));
+    drop(engine);
+    // It ends: gone, or left there.
+    env.fake.take_package(&one);
+    assert_eq!(theirs(&env).1.found, [(1, 1, Found::Applied)]);
+
+    let env = Env::new();
+    let (_, first) = app(&env, "One", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+    env.fake.fail(Op::RemovePackage, 0, late);
+    run(&mut engine, vec![first]);
+    drop(engine);
+    env.fake.at_work(None);
+    env.fake.advance(std::time::Duration::from_secs(30 * 60));
+    assert!(theirs(&env).1.found.is_empty());
+    env.fake.advance(std::time::Duration::from_secs(31 * 60));
     assert_eq!(theirs(&env).1.found, [(1, 1, Found::NotApplied)]);
 }

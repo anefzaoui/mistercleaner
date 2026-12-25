@@ -3,14 +3,26 @@
 //!
 //! `MCL_APPS_DEMO` is `apps`, or a state of the page: `win7` (no Store), `none` (no app),
 //! `account` (another account's apps, two of them unread),
-//! `error`, `reading`. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
+//! `error`, `reading`. `MCL_APPS_STATE` is a step of removing them, all made up, nothing is
+//! removed: `closed`, `raised` and `nothere` (why it is off), `ticked`, `question`, `removing`,
+//! `removed`, `busy` (the removal couldn't start), `notback` (one couldn't be put back),
+//! `again` (one that was put back is gone again, its row selected), `cut` (an earlier removal was cut), `left` (the question about apps that left the Store). Without it
+//! every step can be gone through by hand. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
 //! an icon for each made-up app (`Paper Boat.ico`).
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mcl_debloat::apps::{Found, NoList, Package, Part, Place, Signed, Size};
+use mcl_changes::{Back, PackageInfo};
+use mcl_debloat::apps::{
+    Additions, App, Found, Linux, NoList, Package, Part, Place, Program, Signed, Size,
+};
 
 use super::read::{ReadList, Source};
+use super::removing::{Removing, Way};
+use super::work::{
+    Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, Today, family,
+};
 
 fn var(name: &str) -> Option<String> {
     if !(cfg!(debug_assertions) || cfg!(feature = "dev")) {
@@ -37,12 +49,16 @@ pub fn source() -> Option<Source> {
             Ok(Found::default())
         },
         // Any other word too: a mistyped one never shows this PC's apps.
-        _ => || Ok(packages().into()),
+        _ => || {
+            let mut all = packages();
+            made(|m| all.retain(|p| !m.gone.contains(&format!("{}_{}", p.name, p.publisher_id))));
+            Ok(all.into())
+        },
     };
     Some(Source {
         list,
         // One has no size, as an app whose folder can't be read.
-        size: |p, _| match APPS.iter().find(|a| a.0 == p.name) {
+        size: |p, _| match APPS.iter().chain(&LEFT).find(|a| a.0 == p.name) {
             Some(&(EDGE, .., n)) => Size::Entry(n),
             Some(&(.., n)) if n > 0 => Size::Bytes(n),
             _ => Size::Unknown,
@@ -108,8 +124,192 @@ const APPS: [(&str, &str, &str, &str, u64); 18] = [
     ("MadeUp.WindowsLock", "Windows Default Lock Screen", "Microsoft Windows", "", 2 * MIB + 40 * KIB),
 ];
 
+/// Two more for the picture `left`: apps the Microsoft Store no longer has.
+#[rustfmt::skip]
+const LEFT: [(&str, &str, &str, &str, u64); 2] = [
+    ("Microsoft.MSPaint", "Paint 3D", "Microsoft Corporation", "2024-03-12", 118 * MIB),
+    ("Microsoft.Office.OneNote", "OneNote for Windows 10", "Microsoft Corporation", "2025-06-04", 171 * MIB),
+];
+
 /// 2026-01-01: the days count from there, for the order only.
 const YEAR: i64 = 1_767_225_600;
+
+/// The made-up removals.
+struct Made {
+    past: Vec<Past>,
+    /// The families of the apps that are gone.
+    gone: Vec<String>,
+}
+
+static MADE: Mutex<Option<Made>> = Mutex::new(None);
+
+/// `f` with the made-up removals, two old ones at first.
+fn made<T>(f: impl FnOnce(&mut Made) -> T) -> T {
+    let old = |n: u32, name: &str, back, state| {
+        let package = format!("MadeUp.{}", name.replace(' ', ""));
+        Past {
+            at: (u64::from(n), 1),
+            // The days after 2026-12-01.
+            time: (1_796_122_800 + u64::from(n) * 97_000) * 1000,
+            full_name: format!("{package}_1.0.0.0_x64__madeup"),
+            info: PackageInfo {
+                name: name.into(),
+                publisher: "Harbour Works".into(),
+                version: format!("2.{n}.0.0"),
+                family: Some(format!("{package}_madeup")),
+                back,
+                needed: false,
+                work: None,
+            },
+            state,
+            today: match state {
+                PastState::Returned if step() == "again" => Today::Gone(Some(back)),
+                PastState::Removed => Today::Gone(Some(back)),
+                _ => Today::There,
+            },
+            cut: false,
+        }
+    };
+    let cut = || Past {
+        time: now(),
+        cut: true,
+        ..old(3, "Moon Clock", Back::Store, PastState::NotKnown)
+    };
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    f(made.get_or_insert_with(|| Made {
+        past: (step() == "cut")
+            .then(cut)
+            .into_iter()
+            .chain([
+                old(2, "Rain Radio", Back::Store, PastState::Removed),
+                old(1, "Garden Planner", Back::Here, PastState::Returned),
+            ])
+            .collect(),
+        gone: Vec::new(),
+    }))
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |t| t.as_millis() as u64)
+}
+
+/// How a made-up app comes back.
+fn back(app: &App) -> Back {
+    match app.name() {
+        "Night Lamp" => Back::Nowhere,
+        "Weather" => Back::Here,
+        _ if app.left_store().is_some() => Back::Nowhere,
+        _ => Back::Store,
+    }
+}
+
+/// Removes made-up apps from the made-up list, and nothing else.
+struct MadeUp;
+
+impl Remover for MadeUp {
+    fn look(&mut self) -> Result<Vec<Past>, Failure> {
+        Ok(made(|m| m.past.clone()))
+    }
+
+    fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
+        let goes = |a: &App| match a.name() {
+            "Power Automate" => Err(Stay::Updated),
+            _ => Ok(back(a)),
+        };
+        Ok(apps.iter().map(|a| Asked::made_up(a, goes(a))).collect())
+    }
+
+    fn remove(&mut self, agreed: &[Asked]) -> Result<Vec<Fate>, Failure> {
+        match step().as_str() {
+            "removing" => std::thread::sleep(Duration::from_secs(3600)),
+            "busy" => return Err(Failure::InUse),
+            _ => std::thread::sleep(Duration::from_millis(300)),
+        }
+        let time = now();
+        let one = |m: &mut Made, app: &App, at: At| {
+            let state = match app.name() {
+                "Paint" => return Fate::Stays(Stay::InUse),
+                "To Do" => PastState::NotKnown,
+                _ => PastState::Removed,
+            };
+            m.past.insert(
+                0,
+                Past {
+                    at,
+                    time,
+                    full_name: app.package.full_name.clone(),
+                    info: PackageInfo {
+                        name: app.name().into(),
+                        publisher: app.publisher().unwrap_or_default().into(),
+                        version: app.version(),
+                        family: Some(family(app)),
+                        back: back(app),
+                        needed: false,
+                        work: None,
+                    },
+                    state,
+                    today: match state {
+                        PastState::Removed => Today::Gone(Some(back(app))),
+                        _ => Today::There,
+                    },
+                    cut: false,
+                },
+            );
+            if state == PastState::NotKnown {
+                return Fate::NotKnown(at);
+            }
+            m.gone.push(family(app));
+            Fate::Removed(at)
+        };
+        Ok(made(|m| {
+            let batch = m.past.first().map_or(1, |p| p.at.0 + 1);
+            let numbered = agreed.iter().zip(1u32..);
+            let fates = numbered.map(|(a, seq)| one(m, &a.app, (batch, seq)));
+            fates.collect()
+        }))
+    }
+
+    fn put_back(&mut self, at: At) -> Result<(), NotBack> {
+        made(|m| {
+            let past = m.past.iter_mut().find(|p| p.at == at);
+            let past = past.filter(|p| p.info.back == Back::Here);
+            let past = past.ok_or(NotBack::Failed)?;
+            (past.state, past.today) = (PastState::Returned, Today::There);
+            let there = past.info.family.clone().unwrap_or_default();
+            m.gone.retain(|f| *f != there);
+            Ok(())
+        })
+    }
+}
+
+/// The step asked for.
+fn step() -> String {
+    var("MCL_APPS_STATE").unwrap_or_default()
+}
+
+/// Removing made-up apps, when they are asked for: never this PC's.
+pub fn way() -> Option<Way> {
+    var("MCL_APPS_DEMO")?;
+    Some(Way {
+        closed: match step().as_str() {
+            "closed" => Some(Closed::NotYet),
+            "raised" => Some(Closed::Raised),
+            "nothere" => Some(Closed::NotHere),
+            _ => None,
+        },
+        make: Arc::new(|| Ok(Box::new(MadeUp))),
+        open: |_| {},
+    })
+}
+
+/// Goes to the step asked for, as the person would by hand.
+pub fn play(on: &mut Removing, ctx: &egui::Context, apps: &[App]) {
+    let step = step();
+    if !step.is_empty() && var("MCL_APPS_DEMO").is_some() {
+        on.play(ctx, &step, apps);
+    }
+}
 
 fn packages() -> Vec<Package> {
     let part = |n: usize, part| Package {
@@ -118,7 +318,8 @@ fn packages() -> Vec<Package> {
         part,
         ..Package::default()
     };
-    let apps = APPS.iter().zip(1u16..).map(|(a, n)| {
+    let left = LEFT.iter().filter(|_| step() == "left");
+    let apps = APPS.iter().chain(left).zip(1u16..).map(|(a, n)| {
         let (name, shown, publisher, day, _) = *a;
         let system = publisher == "Microsoft Windows";
         // Days in order: "2026-10-02" as a number, spread far enough apart to sort by.
@@ -140,7 +341,18 @@ fn packages() -> Vec<Package> {
             } else {
                 Signed::Other
             },
+            from_store: Some(!shown.starts_with("Night")),
             place: Place::Elsewhere,
+            // One that something else adds to, to show an app that stays.
+            additions: match shown {
+                "Spotify" => Additions::Some,
+                _ => Additions::None,
+            },
+            linux: Linux::No,
+            program: match name {
+                EDGE => Program::Elsewhere,
+                _ => Program::Here,
+            },
             ..Package::default()
         }
     });

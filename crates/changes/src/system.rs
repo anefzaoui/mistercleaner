@@ -599,6 +599,12 @@ pub trait System {
     /// from its Uninstall key.
     fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>>;
 
+    /// What [`System::package`] says of each of `packages`, in their order. A system that has to read
+    /// all apps to say something of one reads them once for all of these.
+    fn packages(&self, packages: &[PackageId]) -> Vec<SysResult<Option<PackageInfo>>> {
+        packages.iter().map(|p| self.package(p)).collect()
+    }
+
     /// Removes an app: a Store app for this account (`RemovePackageAsync`), a provisioned one
     /// (`DISM`'s remove-provisioned), or a desktop program by its `QuietUninstallString` only (an
     /// uninstaller that needs a person is [`ErrorKind::Unsupported`]), waiting for it to finish.
@@ -615,6 +621,14 @@ pub trait System {
 
     /// Whether this account has a Store app in any version, by its family name.
     fn has_app(&self, family: &str) -> SysResult<bool>;
+
+    /// Whether Windows says that it is at work on an installed Store app now: installing, updating or
+    /// removing it.
+    fn app_at_work(&self, package: &PackageId) -> SysResult<bool>;
+
+    /// Whether Windows says that it keeps the files of a Store app, by its family name: the same
+    /// question [`crate::Back::Here`] rests on. Where it doesn't say, the answer is no.
+    fn app_kept(&self, family: &str) -> SysResult<bool>;
 
     /// Gives this account a Store app back from the files Windows keeps
     /// (`RegisterPackageByFamilyNameAsync`), waiting for it to finish; [`ErrorKind::NotFound`]

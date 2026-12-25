@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mcl_debloat::apps::{Apps, Found, NoList, Package, Size};
+use mcl_debloat::apps::{Apps, Found, NoList, Package, Program, Size};
 
 use mcl_sysinfo::summary::Got;
 
@@ -130,6 +130,11 @@ impl Facts {
         }
     }
 
+    /// The apps have changed: the list is read again, also on this visit.
+    pub fn again(&self) {
+        self.list.forget(Duration::ZERO);
+    }
+
     /// Measures the apps of a list just read, in its order.
     fn measure(&mut self, ctx: &egui::Context, list: &Arc<Result<Apps, NoList>>) {
         if self.measured.as_ref().is_some_and(|m| Arc::ptr_eq(m, list)) {
@@ -206,36 +211,9 @@ pub fn folder_size(p: &Package, end: Instant) -> Size {
     };
     match size_of(folder, end) {
         None => Size::Unknown,
-        Some(n) if only_an_entry(folder) => Size::Entry(n),
+        Some(n) if p.program == Program::Elsewhere => Size::Entry(n),
         Some(n) => Size::Bytes(n),
     }
-}
-
-/// Whether the package in `folder` is only an app's entry in Windows: its manifest names the
-/// programs it starts, and none of them is in the folder. Its size isn't the app's then.
-fn only_an_entry(folder: &Path) -> bool {
-    let xml = crate::appicons::Root::new(folder)
-        .and_then(|root| root.manifest(&folder.join("AppxManifest.xml")));
-    let programs = xml.map(|xml| programs(&xml)).unwrap_or_default();
-    // A program that can't be looked for counts as there: nothing is claimed of it.
-    !programs.is_empty()
-        && programs.iter().all(|p| {
-            crate::appicons::inside(folder, p).is_some_and(|p| matches!(p.try_exists(), Ok(false)))
-        })
-}
-
-/// The programs a package's manifest starts: each `Application`'s `Executable`. None for a web
-/// app, which names no program.
-fn programs(xml: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for tag in xml.split("<Application ").skip(1) {
-        let tag = tag.split('>').next().unwrap_or_default();
-        if let Some(p) = crate::appicons::attribute(tag, "Executable") {
-            found.push(p.trim().to_owned());
-        }
-    }
-    found.retain(|p| !p.is_empty());
-    found
 }
 
 /// [`folder_size`] of `folder`. A link below it isn't followed: what it leads to is elsewhere.
@@ -272,7 +250,6 @@ fn is_link(about: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(60)
@@ -307,34 +284,22 @@ mod tests {
         assert_eq!(size_of(&app, soon()), Some(10));
     }
 
-    /// Edge's package holds its entry and pictures; the program is under Program Files.
+    /// The size of an entry isn't said to be its program's.
     #[cfg(windows)]
     #[test]
-    fn a_package_without_its_program_is_only_an_entry() {
+    fn the_size_of_an_entry_is_told_from_an_apps() {
         let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().canonicalize().unwrap();
-        let folder = PathBuf::from(folder.to_string_lossy().trim_start_matches(r"\\?\"));
-        let manifest = |apps: &str| {
-            let xml = format!("<Package><Applications>{apps}</Applications></Package>");
-            std::fs::write(folder.join("AppxManifest.xml"), xml).unwrap();
+        std::fs::write(dir.path().join("a"), [0; 10]).unwrap();
+        let of = |program| {
+            let p = Package {
+                folder: Some(dir.path().to_path_buf()),
+                program,
+                ..Package::default()
+            };
+            folder_size(&p, soon())
         };
-        manifest(r#"<Application Id="App" Executable="browser.exe" EntryPoint="X">"#);
-        let p = Package {
-            folder: Some(folder.clone()),
-            ..Package::default()
-        };
-        assert!(matches!(folder_size(&p, soon()), Size::Entry(n) if n > 0));
-        std::fs::write(folder.join("browser.exe"), [0; 10]).unwrap();
-        assert!(matches!(folder_size(&p, soon()), Size::Bytes(_)));
-        // One of two is there; a web app names none; a path out of the folder isn't looked at.
-        manifest(
-            r#"<Application Id="A" Executable="a.exe"/><Application Id="B" Executable="browser.exe"/>"#,
-        );
-        assert!(!only_an_entry(&folder));
-        manifest(r#"<Application Id="A" StartPage="https://example.com/">"#);
-        assert!(!only_an_entry(&folder));
-        manifest(r#"<Application Id="A" Executable="..\none.exe">"#);
-        assert!(!only_an_entry(&folder));
+        assert_eq!(of(Program::Elsewhere), Size::Entry(10));
+        assert_eq!(of(Program::Here), Size::Bytes(10));
     }
 
     fn two() -> Result<Found, NoList> {

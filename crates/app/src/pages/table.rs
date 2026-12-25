@@ -40,6 +40,14 @@ pub trait Rows {
     fn boxes(&self) -> Option<bool> {
         None
     }
+    /// Whether the box beside the titles is there.
+    fn all_box(&self) -> bool {
+        true
+    }
+    /// Whether row `id` has a box, in a table with boxes: one that can't be ticked has none.
+    fn has_box(&self, _id: usize) -> bool {
+        true
+    }
     /// Whether row `id`'s box is ticked, in a table with boxes.
     fn ticked(&self, _id: usize) -> bool {
         false
@@ -89,8 +97,8 @@ impl Col {
 }
 
 /// The boxes' column: its width, a box's side, and from the column's left edge to it.
-const BOX_COL: f32 = 42.0;
-const BOX: f32 = 13.0;
+pub const BOX_COL: f32 = 42.0;
+pub const BOX: f32 = 13.0;
 const BOX_X: f32 = 13.0;
 
 /// A box's mark (9 x 7), as pixel runs (dx, dy, length) from its top-left.
@@ -107,7 +115,7 @@ const BOX_TICK: &[(f32, f32, f32)] = &[
 ];
 
 /// Draws a box with its top-left at `at`.
-fn tick_box(ui: &Ui, at: Pos2, on: bool) {
+pub fn tick_box(ui: &Ui, at: Pos2, on: bool) {
     let c = theme::get();
     px(ui, at.x, at.y, BOX, BOX, c.header_box_border);
     px(ui, at.x, at.y + BOX - 1.0, BOX, 1.0, c.header_box_bottom);
@@ -370,7 +378,7 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     titles(ui, t, view, &lanes, &mut st.list);
     let boxes = rows.boxes();
     st.all_clicked = false;
-    if let (Some(on), Some(lane)) = (boxes, lanes.first()) {
+    if let (Some(on), Some(lane), true) = (boxes, lanes.first(), rows.all_box()) {
         st.all_clicked = all_box(ui, t, view, lane.0, on);
     }
     let first = usize::from(boxes.is_some());
@@ -379,11 +387,11 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     let area = Rect::from_min_max(pos2(view.left(), top), pos2(t.area.right(), bottom));
     let name = |id: usize| rows.name(id);
     let box_lane = lanes.first().filter(|_| boxes.is_some()).copied();
-    let check_box = |_: usize, r: Rect| {
-        let (x0, x1) = box_lane?;
+    let check_box = |id: usize, r: Rect| {
+        let (x0, x1) = box_lane.filter(|_| rows.has_box(id))?;
         Some(Rect::from_min_max(pos2(x0, r.top()), pos2(x1 - 1.0, r.bottom())).intersect(r))
     };
-    let checked = |id: usize| box_lane.map(|_| rows.ticked(id));
+    let checked = |id: usize| (box_lane.is_some() && rows.has_box(id)).then(|| rows.ticked(id));
     let shared = List {
         id: t.id,
         label: t.label,
@@ -451,7 +459,9 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
                 ui.set_clip_rect(cell.intersect(clip));
                 if n < first {
                     let y = row.rect.top() + ((t.row_h - BOX) / 2.0).floor();
-                    tick_box(ui, pos2(x0 + BOX_X, y), rows.ticked(row.id));
+                    if rows.has_box(row.id) {
+                        tick_box(ui, pos2(x0 + BOX_X, y), rows.ticked(row.id));
+                    }
                     continue;
                 }
                 let mut left = x0 + text_x(n);

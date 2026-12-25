@@ -6,6 +6,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
@@ -14,8 +15,8 @@ use crate::journal::{
     StepView, Synced, fold, is_full, put, sync, unseen,
 };
 use crate::model::{
-    BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
-    TargetIndex, Undo, path_text, size,
+    BatchKind, Change, Exclusions, PackageId, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree,
+    State, TargetIndex, Undo, path_text, size,
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
 use crate::protect::{self, Protected};
@@ -346,7 +347,7 @@ impl fmt::Display for Refusal {
                 write!(f, "its set stays: change {seq} of this batch can't be made")
             }
             Refusal::Needed => {
-                f.write_str("Windows or other apps may rely on it, or it is a Linux system")
+                f.write_str("Windows or other apps may rely on it, or it holds a system of its own, such as Linux")
             }
             Refusal::OneAccounts => f.write_str(
                 "a Store app is removed by the account it belongs to, not for the whole computer",
@@ -1067,8 +1068,12 @@ enum Seen {
     Neither(String),
 }
 
-/// When an app that is still there won't be removed any more by a request Windows never answered.
-const SETTLED: Duration = Duration::from_secs(60 * 60);
+/// When an app that is still there won't be removed any more by a request Windows never answered:
+/// several times what Windows gets to answer, which is much more than a removal takes.
+const SETTLED: Duration = Duration::from_secs(10 * 60);
+
+/// The same where Windows can't say whether it is at work on the app.
+const SETTLED_UNTOLD: Duration = Duration::from_secs(60 * 60);
 
 /// How an app's removal ended.
 enum AppEnd {
@@ -1367,7 +1372,7 @@ impl<S: System> Engine<S> {
     ) -> Option<Preview> {
         progress.count_from_0(changes.len());
         let guard = self.guard(&exclusions);
-        let mut ids = IdCache::default();
+        let mut ids = self.look_at_apps(changes.iter());
         let mut items: Vec<PreviewItem> = Vec::new();
         let (mut room, mut rest) = (self.room(), 0);
         let mut targets = TargetIndex::default();
@@ -1429,7 +1434,7 @@ impl<S: System> Engine<S> {
             {
                 item.action = Action::Refused(Refusal::Overlaps(earlier));
             } else {
-                match read_state(&self.sys, &self.hives, &item.change) {
+                match self.state_of(&item.change, &ids) {
                     Err(e) => item.action = Action::Unreadable(e.to_string()),
                     Ok(old) => {
                         item.action = if !old.exists()
@@ -1498,6 +1503,36 @@ impl<S: System> Engine<S> {
         })
     }
 
+    /// The Store apps `changes` remove, read together.
+    fn look_at_apps<'a>(&self, changes: impl Iterator<Item = &'a Change>) -> IdCache {
+        let mut wanted = Vec::new();
+        // The computer's own side refuses them unread.
+        if self.places.is_some() {
+            wanted.extend(changes.filter_map(|c| match c {
+                Change::RemovePackage { package } if c.removes_app() => Some(package.clone()),
+                _ => None,
+            }));
+        }
+        let read = match wanted.is_empty() {
+            true => Vec::new(),
+            false => self.sys.packages(&wanted),
+        };
+        IdCache {
+            apps: Rc::new(wanted.into_iter().zip(read).collect()),
+            ..IdCache::default()
+        }
+    }
+
+    /// A change's target now; an app as it was read with the others.
+    fn state_of(&self, change: &Change, ids: &IdCache) -> SysResult<State> {
+        match change {
+            Change::RemovePackage { package } => {
+                Ok(State::Package(ids.package(&self.sys, package)?))
+            }
+            _ => read_state(&self.sys, &self.hives, change),
+        }
+    }
+
     /// Why a change may not be made, whatever the system's state: Mister Cleaner's own files and
     /// keys, the exclusions, and for a path, a link anywhere on it, a declared root it isn't in,
     /// a file with other hard links to empty; for a path that passes, the identities it read.
@@ -1537,7 +1572,7 @@ impl<S: System> Engine<S> {
                     if self.places.is_none() {
                         return Err(Refusal::OneAccounts);
                     }
-                    match self.sys.package(package) {
+                    match ids.package(&self.sys, package) {
                         Ok(Some(info)) if info.needed => return Err(Refusal::Needed),
                         Ok(_) => {}
                         Err(e) => return Err(Refusal::Unchecked(e.to_string())),
@@ -1934,6 +1969,9 @@ impl<S: System> Engine<S> {
         }
 
         let guard = self.guard(&preview.exclusions);
+        // Read once for all of them; each is read again right before it goes (`remove_app`).
+        let going = preview.items.iter().filter(|i| i.action == Action::Apply);
+        let apps = self.look_at_apps(going.map(|i| &i.change));
         let mut halted: Option<(u32, Halt, String)> = None;
         let mut stopped = false;
         let mut dealt_with = 0;
@@ -1970,7 +2008,7 @@ impl<S: System> Engine<S> {
                     ));
                     continue;
                 }
-                let now = match read_state(&self.sys, &self.hives, &item.change) {
+                let now = match self.state_of(&item.change, &apps) {
                     Ok(s) => s,
                     Err(e) if leaves => {
                         let reason = format!("it couldn't be read ({e}): left as it is");
@@ -1993,7 +2031,7 @@ impl<S: System> Engine<S> {
                 }
                 // Its place checked before anything is read there for its undo (its security,
                 // its export), and again right before it is made.
-                match self.check(&item.change, &guard, &mut IdCache::default()) {
+                match self.check(&item.change, &guard, &mut apps.only_apps()) {
                     Err(r) => {
                         let reason = format!("{r}: left untouched");
                         before.push(self.skipped(pos, reason, left((&r).into()), &mut report));
@@ -2105,15 +2143,17 @@ impl<S: System> Engine<S> {
                         .filter(|(n, one, _)| *n >= seq && one.set == step.set)
                         .collect();
                     // One that isn't as it was keeps all of the set, and nobody is asked.
-                    let mut answer = self.still_whole(batch, &of_set, &guard).and_then(|_| {
-                        let numbers: Vec<u32> = of_set.iter().map(|(n, ..)| *n).collect();
-                        let answer = self.outside(|| ask.before_set(&numbers));
-                        answer.map_err(|(why, reason)| (None, (Some(why), reason)))
-                    });
+                    let mut answer =
+                        self.still_whole(batch, &of_set, &guard, &apps)
+                            .and_then(|_| {
+                                let numbers: Vec<u32> = of_set.iter().map(|(n, ..)| *n).collect();
+                                let answer = self.outside(|| ask.before_set(&numbers));
+                                answer.map_err(|(why, reason)| (None, (Some(why), reason)))
+                            });
                     // The caller may have taken its time: looked at once more, before anything of the
                     // set is made.
                     if answer.is_ok() {
-                        match self.still_whole(batch, &of_set, &guard) {
+                        match self.still_whole(batch, &of_set, &guard, &apps) {
                             Ok(now) => looked = Some(now),
                             Err(stays) => {
                                 let held = std::mem::replace(&mut answer, Err(stays));
@@ -2134,7 +2174,7 @@ impl<S: System> Engine<S> {
                 }
                 let looked = match looked {
                     Some(checked) => Ok(checked),
-                    None => self.last_look(pos, &step, &guard),
+                    None => self.last_look(pos, &step, &guard, &apps),
                 };
                 let checked = match looked {
                     Ok(checked) => checked,
@@ -2853,10 +2893,17 @@ impl<S: System> Engine<S> {
     /// Whether a change may be made now, or why it is left. Right before it, with nothing remembered
     /// from the changes before it: a folder swapped for a junction, a target moved out of its root or a
     /// hard link made since (by another program, during this very chunk) leaves it untouched. So does
-    /// what another program wrote since the chunk's checks: it is in no undo.
-    fn last_look(&self, (batch, seq): Pos, step: &Step, guard: &Guard) -> Result<Checked, Stays> {
+    /// what another program wrote since the chunk's checks: it is in no undo. `apps`: the Store apps read
+    /// for the whole run; the removal of one reads it anew itself ([`Engine::remove_app`]).
+    fn last_look(
+        &self,
+        (batch, seq): Pos,
+        step: &Step,
+        guard: &Guard,
+        apps: &IdCache,
+    ) -> Result<Checked, Stays> {
         let left = |why: Left| step.change.goes_on().then_some(why);
-        let checked = match self.check(&step.change, guard, &mut IdCache::default()) {
+        let checked = match self.check(&step.change, guard, &mut apps.only_apps()) {
             // The very file or folder the preview saw, not one that looks like it.
             Ok(checked) if !same_file(step.id, checked.target) => {
                 tracing::warn!(batch, seq, "change target replaced since the preview");
@@ -2889,11 +2936,12 @@ impl<S: System> Engine<S> {
         batch: u64,
         of_set: &[&(u32, Step, Option<OnDisk>)],
         guard: &Guard,
+        apps: &IdCache,
     ) -> Result<Checked, SetStays> {
         let mut first = None;
         for (seq, step, seen) in of_set {
             let checked = self
-                .still((batch, *seq), step, seen.as_ref(), guard)
+                .still((batch, *seq), step, seen.as_ref(), guard, apps)
                 .map_err(|stays| (Some(*seq), stays))?;
             first.get_or_insert(checked);
         }
@@ -2957,8 +3005,9 @@ impl<S: System> Engine<S> {
         step: &Step,
         seen: Option<&OnDisk>,
         guard: &Guard,
+        apps: &IdCache,
     ) -> Result<Checked, Stays> {
-        let checked = self.last_look(at, step, guard)?;
+        let checked = self.last_look(at, step, guard, apps)?;
         let same = match &step.change {
             Change::Clean { path, .. } => self.sys.look(path).map(|now| now.as_ref() == seen),
             Change::DeleteKey { key } => self.key_digest(key).map(|now| now == step.digest),
@@ -3038,6 +3087,10 @@ impl<S: System> Engine<S> {
             return AppEnd::Left(Left::Refused, "not an app: left as it is".to_owned());
         };
         match read_state(&self.sys, &self.hives, &step.change) {
+            Ok(State::Package(Some(info))) if info.needed => {
+                let reason = format!("{}: left untouched", Refusal::Needed);
+                return AppEnd::Left(Left::Needed, reason);
+            }
             Ok(now) if now == step.old => {}
             Ok(now) => {
                 let there = now.exists() || self.app_there(&step.old) != Ok(false);
@@ -3204,11 +3257,24 @@ impl<S: System> Engine<S> {
 
     /// Looks again at the apps whose removal Windows hadn't answered in time, and writes down what
     /// became of each: gone, or still there. One that can't be read stays unknown, and so does one
-    /// that is there less than an hour after it was asked for: Windows may still remove it.
+    /// that is there less than ten minutes after it was first noted that its outcome isn't known (as
+    /// Windows gave no answer, or at the first look after a crash): Windows may still remove it. The
+    /// time of the request itself says nothing, as the computer may have been off since. (A known
+    /// limit: when it goes off right after that first look, its time off counts too; "still there" is
+    /// written down then, and the list of removed apps compares that with Windows.) A restart of the
+    /// computer proves nothing, as Windows can go on after it; while Windows says that it is at work
+    /// on the app, it stays unknown.
+    /// One whose way back a crash cut was gone before: it is back when it is there, else its removal
+    /// stands.
+    ///
+    /// Only these are looked at. What is written down as done, undone or not made stays so in the
+    /// journal, whatever became of the app since: the person, the Store or Windows itself may have
+    /// brought it back or removed it, also right after a power cut. Whoever shows apps from the
+    /// journal has to compare them with what Windows has now.
     pub fn settle_apps(&mut self) -> Result<Vec<(u64, u32, Found)>, EngineError> {
         let now = self.now();
         let this = &*self;
-        let unknown: Vec<(Pos, bool, Step)> = this
+        let unknown: Vec<(Pos, Duration, bool, Step)> = this
             .batches
             .values()
             .flat_map(|b| b.steps.values().map(move |s| (b, s)))
@@ -3216,15 +3282,27 @@ impl<S: System> Engine<S> {
             // Whether this account has it says nothing of another's.
             .filter(|(b, s)| !this.foreign(b, &s.step, false))
             .map(|(b, s)| {
-                let over = u128::from(now.saturating_sub(s.time)) >= SETTLED.as_millis();
-                ((b.id, s.seq), over, s.step.clone())
+                // Either way: a clock set back mustn't make it wait for years.
+                let waited = Duration::from_millis(now.abs_diff(s.unknown_since.unwrap_or(s.time)));
+                ((b.id, s.seq), waited, s.undoing, s.step.clone())
             })
             .collect();
         let mut settled = Vec::new();
-        for ((batch, seq), over, step) in unknown {
+        for ((batch, seq), waited, undoing, step) in unknown {
+            let over = || {
+                let Change::RemovePackage { package } = &step.change else {
+                    return false;
+                };
+                match self.sys.app_at_work(package) {
+                    Ok(at_work) => !at_work && waited >= SETTLED,
+                    Err(_) => waited >= SETTLED_UNTOLD,
+                }
+            };
             let found = match self.seen((batch, seq), &step) {
+                Ok(Seen::New) if undoing => Found::NotUndone,
+                Ok(Seen::Old) if undoing => Found::Undone,
                 Ok(Seen::New) => Found::Applied,
-                Ok(Seen::Old) if over => Found::NotApplied,
+                Ok(Seen::Old) if over() => Found::NotApplied,
                 Ok(_) | Err(_) => continue,
             };
             self.append(Record::Recovered {
@@ -3529,6 +3607,39 @@ impl<S: System> Engine<S> {
         }
     }
 
+    /// Whether the app of a removal that is undone, or that never happened, is gone all the same:
+    /// removed again by somebody, or by our own request after all. It can be put back then, by its
+    /// last removal. An error when Windows can't say: it isn't called gone.
+    fn app_gone(&self, at: Pos, step: &Step) -> Result<bool, UndoError> {
+        let family = |s: &Step| match &s.old {
+            State::Package(Some(p)) if s.change.removes_app() => p.family.clone(),
+            _ => None,
+        };
+        let Some(ours) = family(step) else {
+            return Ok(false);
+        };
+        if self.app_there(&step.old).map_err(UndoError::System)? {
+            return Ok(false);
+        }
+        let same = |s: &Step| family(s).is_some_and(|f| f.eq_ignore_ascii_case(&ours));
+        let steps = self.batches.values().rev().flat_map(|b| {
+            let steps = b.steps.values().rev();
+            steps.map(move |s| (b, s))
+        });
+        for (b, s) in steps {
+            if (b.id, s.seq) <= at {
+                break;
+            }
+            if same(&s.step) && !self.foreign(b, &s.step, false) {
+                return Err(UndoError::Conflict {
+                    batch: b.id,
+                    seq: s.seq,
+                });
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether a change can be undone now, and what its undo needs.
     fn undo_check(
         &self,
@@ -3555,6 +3666,8 @@ impl<S: System> Engine<S> {
             Status::Failed { partial: true } => {
                 half = !options.force && self.half_removed((batch, seq), &view.step);
             }
+            Status::Undone | Status::Failed { partial: false }
+                if self.app_gone((batch, seq), &view.step)? => {}
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
             // Windows may still be at it: what is there now says nothing.
             Status::Unknown(_) if view.step.change.removes_app() => {
@@ -3768,9 +3881,11 @@ impl<S: System> Engine<S> {
                     Ok(()) => undone.push(i),
                     Err(e) => {
                         let time = self.now();
-                        // As done, its saved copy could be deleted for good.
+                        // As done, its saved copy could be deleted for good. An app has none: it was gone
+                        // before the try, and is back or it isn't.
                         if unsure.contains(&i)
                             && let Some(step) = self.step(batch, seq).map(|s| s.step.clone())
+                            && !step.change.removes_app()
                         {
                             partial |= match self.seen((batch, seq), &step) {
                                 Ok(Seen::Old) => false,
@@ -4890,18 +5005,37 @@ struct Personal {
     unknown: Option<String>,
 }
 
-/// File ids read during one preview or one chunk, by path.
+/// What was read during one preview or one chunk: file ids by path, and Store apps.
 #[derive(Default)]
-struct IdCache(HashMap<PathBuf, Option<FileId>>);
+struct IdCache {
+    files: HashMap<PathBuf, Option<FileId>>,
+    apps: Rc<Vec<(PackageId, SysResult<Option<PackageInfo>>)>>,
+}
 
 impl IdCache {
     fn get<S: System>(&mut self, sys: &S, path: &Path) -> SysResult<Option<FileId>> {
-        if let Some(id) = self.0.get(path) {
+        if let Some(id) = self.files.get(path) {
             return Ok(*id);
         }
         let id = sys.file_id(path)?;
-        self.0.insert(path.to_owned(), id);
+        self.files.insert(path.to_owned(), id);
         Ok(id)
+    }
+
+    /// The same apps, and no files.
+    fn only_apps(&self) -> IdCache {
+        IdCache {
+            apps: self.apps.clone(),
+            ..IdCache::default()
+        }
+    }
+
+    /// An app as it was read with the others, or now.
+    fn package<S: System>(&self, sys: &S, id: &PackageId) -> SysResult<Option<PackageInfo>> {
+        match self.apps.iter().find(|(p, _)| p == id) {
+            Some((_, read)) => read.clone(),
+            None => sys.package(id),
+        }
     }
 }
 
