@@ -80,6 +80,9 @@ Off in every release until it has passed in the test machines (`SWITCH_STARTUP`)
   offers its undo. One that Windows refused although something was written isn't called unchanged; its
   undo leaves a record that isn't, byte for byte, as the switch wrote it. An undo is offered only when
   something was written.
+- **A switch, or an undo, that Windows couldn't put on the disk** is told as open: a restart may take it
+  back. Once Windows takes it, the page says what became of it: it holds, the old record is back, or
+  something else wrote the record. That is said once, after the words of an order that is under way.
 - **When it isn't known what can be undone** (another Mister Cleaner has the record of changes open, it is
   damaged, or Mister Cleaner runs as administrator), Undo says that, and the page's next reading looks again.
 - **Off, with the reason:** an entry that is the whole computer's; one that runs once; one whose record,
