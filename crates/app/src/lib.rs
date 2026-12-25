@@ -104,8 +104,8 @@ pub const CRASH_MONITOR: &str = mcl_crash::MONITOR_ARG;
 /// The developer's switch that writes the icons of a fixed list of sources (appicons.rs `dump`).
 const DUMP_ICONS: &str = "--dump-icons";
 
-/// The switch that runs the program as the change engine's restore point helper (any build, never
-/// a window; win32/changes.rs).
+/// The switch that runs the program as the change engine's restore point helper (never a window;
+/// win32/changes.rs), where [`restore_points`] says so.
 const RESTORE_POINT: &str = "--restore-point";
 
 /// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
@@ -131,6 +131,9 @@ enum Role {
     /// page as the text "Copy page" gives, identifying details hidden: to check the readers on a
     /// Windows with no screen to look at (a test VM). No window.
     DumpSysinfo,
+    /// `--restore-point` in a Mister Cleaner that answers it to nobody: no act that takes a
+    /// restore point first is there yet. Ends at once, never a window.
+    Closed,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
     /// `MCL_SIZE`).
     App,
@@ -140,10 +143,22 @@ enum Role {
 /// argument alone, so what follows it (a restore point's description, say) never picks
 /// another. The crash monitor is always started with its switch first (`mcl_crash`'s client).
 fn role(args: &[String]) -> Role {
+    role_with(args, restore_points())
+}
+
+/// Whether the restore point helper answers: while an act that asks for one is there for people.
+/// A debug or `dev` build has it for the tests in test machines.
+const fn restore_points() -> bool {
+    abilities::RESTORE_POINT || cfg!(any(debug_assertions, feature = "dev"))
+}
+
+/// [`role`], in a Mister Cleaner whose restore point helper answers or not.
+fn role_with(args: &[String], restore_points: bool) -> Role {
     match args.get(1).map(String::as_str) {
         Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
         Some(CRASH_MONITOR) => Role::CrashMonitor,
-        Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
+        Some(RESTORE_POINT) if cfg!(windows) && restore_points => Role::RestorePoint,
+        Some(RESTORE_POINT) if cfg!(windows) => Role::Closed,
         Some(DUMP_ICONS)
             if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
         {
@@ -205,6 +220,8 @@ pub fn main() -> std::process::ExitCode {
         Role::RestorePoint => win32::changes::restore_point_main(&args),
         #[cfg(not(windows))]
         Role::RestorePoint => std::process::ExitCode::FAILURE,
+        // As for a command line the helper doesn't take.
+        Role::Closed => std::process::ExitCode::from(2),
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.
@@ -534,6 +551,37 @@ mod tests {
         // A description that is another role's switch stays the helper's description.
         assert_eq!(role(&line("--restore-point --crash-monitor")), helper);
         assert_eq!(role(&line("--restore-point --dump-icons out")), helper);
+    }
+
+    /// Typed by somebody, the helper would make a restore point, and Windows may drop the oldest one
+    /// for it: not in a Mister Cleaner that has nothing to take one for.
+    #[test]
+    fn a_restore_point_is_made_for_nobody_until_an_act_needs_one() {
+        let line = |s: &str| -> Vec<String> {
+            let mut args = vec!["mistercleaner.exe".to_string()];
+            args.extend(s.split(' ').map(str::to_string));
+            args
+        };
+        let (closed, open) = if cfg!(windows) {
+            (Role::Closed, Role::RestorePoint)
+        } else {
+            (Role::App, Role::App)
+        };
+        for text in ["--restore-point Mister Cleaner", "--restore-point"] {
+            assert_eq!(role_with(&line(text), false), closed, "{text}");
+            assert_eq!(role_with(&line(text), true), open, "{text}");
+        }
+        // Nothing else depends on it.
+        assert_eq!(
+            role_with(&line("--crash-monitor"), false),
+            Role::CrashMonitor
+        );
+        assert_eq!(role_with(&line("--section custom"), false), Role::App);
+        // What a build people get does.
+        use abilities::{CLEAN, FIX_REGISTRY, UNINSTALL};
+        let acts = CLEAN || FIX_REGISTRY || UNINSTALL;
+        let tests = cfg!(any(debug_assertions, feature = "dev"));
+        assert_eq!(restore_points(), acts || tests);
     }
 
     #[test]
