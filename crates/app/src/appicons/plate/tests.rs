@@ -1,0 +1,97 @@
+use std::path::Path;
+
+use image::{Rgba, RgbaImage};
+
+use super::super::tests::root;
+use super::*;
+use crate::theme;
+
+const WHITE: [u8; 3] = [255; 3];
+const BLACK: [u8; 3] = [0; 3];
+const BLUE: [u8; 3] = [0, 99, 177];
+const ACCENT: [u8; 3] = [16, 124, 16];
+
+fn accent() -> Option<[u8; 3]> {
+    Some(ACCENT)
+}
+
+/// An app's folder: a manifest naming the colour of its tile, and the pictures beside it.
+struct App(tempfile::TempDir);
+
+impl App {
+    fn new(tile: &str) -> App {
+        let app = App(tempfile::tempdir().unwrap());
+        std::fs::write(
+            app.0.path().join("AppxManifest.xml"),
+            format!(
+                r#"<Package><Applications><Application Id="App"><uap:VisualElements
+                DisplayName="Made up" BackgroundColor="{tile}" Square44x44Logo="Assets\L.png">
+                <uap:SplashScreen BackgroundColor="red" Image="Assets\S.png"/>
+                </uap:VisualElements></Application></Applications></Package>"#
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir(app.0.path().join("Assets")).unwrap();
+        app
+    }
+
+    /// Adds the picture `L.<name>.png`, 32 x 32: a square of `colour` over its middle half,
+    /// nothing around it.
+    fn glyph(self, name: &str, colour: [u8; 3]) -> App {
+        self.picture(name, |x, y| {
+            let on = (8..24).contains(&x) && (8..24).contains(&y);
+            let [r, g, b] = colour;
+            Rgba(if on { [r, g, b, 255] } else { [0; 4] })
+        })
+    }
+
+    fn picture(self, name: &str, pixel: impl Fn(u32, u32) -> Rgba<u8>) -> App {
+        RgbaImage::from_fn(32, 32, pixel)
+            .save(self.assets().join(format!("L.{name}.png")))
+            .unwrap();
+        self
+    }
+
+    fn assets(&self) -> std::path::PathBuf {
+        Path::join(self.0.path(), "Assets")
+    }
+
+    fn shown(&self, dark: bool) -> Pixels {
+        self.with_accent(dark, accent)
+    }
+
+    fn with_accent(&self, dark: bool, accent: fn() -> Option<[u8; 3]>) -> Pixels {
+        picture(&root(self.0.path()), 32, dark, accent).unwrap()
+    }
+}
+
+const UNPLATED: &str = "targetsize-32_altform-unplated";
+const LIGHT_UNPLATED: &str = "targetsize-32_altform-lightunplated";
+const PLATED: &str = "targetsize-32";
+
+fn at(p: &Pixels, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * p.w + x) * 4) as usize;
+    p.rgba[i..i + 4].try_into().unwrap()
+}
+
+/// The colour in the corner (the plate, when there is one) and in the middle (the glyph).
+fn corner_and_middle(p: &Pixels) -> ([u8; 4], [u8; 4]) {
+    assert_eq!((p.w, p.h), (32, 32));
+    (at(p, 0, 0), at(p, 16, 16))
+}
+
+fn solid([r, g, b]: [u8; 3]) -> [u8; 4] {
+    [r, g, b, 255]
+}
+
+const NOTHING: [u8; 4] = [0; 4];
+
+#[test]
+fn a_white_glyph_stands_on_its_tiles_colour_in_the_light_look() {
+    let app = App::new("#0063B1").glyph(UNPLATED, WHITE);
+    let shown = corner_and_middle(&app.shown(false));
+    assert_eq!(shown, (solid(BLUE), solid(WHITE)));
+    // On a dark row it can be seen as it is.
+    let shown = corner_and_middle(&app.shown(true));
+    assert_eq!(shown, (NOTHING, solid(WHITE)));
+}

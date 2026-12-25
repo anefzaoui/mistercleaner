@@ -13,3 +13,6 @@ pub fn picture(
     let logo = manifest_logo(&xml)?;
     Some(fit(png_file(root, &package_asset(root, &logo, px)?)?, px))
 }
+
+#[cfg(test)]
+mod tests;
