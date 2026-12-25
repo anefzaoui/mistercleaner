@@ -243,3 +243,23 @@ winit = { git = "https://github.com/anefzaoui/winit.git", rev = "9e77170f03902f0
 # that one change and nothing else (tools/ci/check_windows_link.py, which names the same commits).
 windows-link = { git = "https://github.com/anefzaoui/windows-link.git", rev = "e2d5bea2b4d391d0a430a4fd69c07441c6535126" }
 windows-link-0101 = { git = "https://github.com/anefzaoui/windows-link.git", rev = "0897c4e949e92f18c1419238f69b33a4b3250190", package = "windows-link" }
+# AccessKit, which tells screen readers what the window shows, from the owner's fork
+# anefzaoui/accesskit (branch mdm-windows-refused-events), at the commit Mister Download Manager's
+# main uses: the published 0.35.2 of accesskit_windows ends the program when UI Automation refuses
+# an event, as an older Windows' does for a property it doesn't know, so Mister Cleaner closed on
+# Windows 7 while a screen reader or another program listened (#345). With the fork's change a
+# refused event is left out, and the first refusal of each kind is in the log; and a client that
+# asks for an element's place as the window closes is told that it is gone. The other crates are as
+# published (one change below it is in the Android adapter, which isn't built here); all come from
+# the one commit, so that there is one AccessKit in the lock (the test
+# `accesskit_comes_from_the_fork`). The patch can go once a release holds upstream's own repair
+# (AccessKit/accesskit issue 912, pull request 917: another way) and it has passed on Windows 7 with
+# a program that listens.
+accesskit = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_atspi_common = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_consumer = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_ios = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_macos = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_unix = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_windows = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
+accesskit_winit = { git = "https://github.com/anefzaoui/accesskit.git", rev = "720b909ce7082f12d83edd4841c18aef3c0790ef" }
