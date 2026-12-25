@@ -733,7 +733,7 @@ fn a_kept_picture_follows_a_change_of_the_look() {
             out.textures_delta.clear();
             assert!(l.settle(WAIT));
             let image = out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) => r.brush.as_ref().map(|b| b.fill_texture_id),
+                egui::Shape::Mesh(m) => Some(m.texture_id),
                 _ => None,
             });
             if image.is_some() {
