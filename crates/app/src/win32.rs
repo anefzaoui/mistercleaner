@@ -624,6 +624,18 @@ pub fn title_bar_dark(h: &impl raw_window_handle::HasWindowHandle) -> Option<boo
     (r == 0).then_some(on != 0)
 }
 
+/// The user's accent colour (red, green, blue), as Windows gives it to a desktop program: the
+/// window manager's colour, without its opacity. None when it can't be asked (Windows 7 with its
+/// window manager off).
+pub fn accent_colour() -> Option<[u8; 3]> {
+    use windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor;
+    let (mut argb, mut opaque) = (0u32, 0i32);
+    // SAFETY: both are buffers of the types asked for, alive during the call.
+    let r = unsafe { DwmGetColorizationColor(&mut argb, &mut opaque) };
+    let [_, r8, g8, b8] = argb.to_be_bytes();
+    (r == 0).then_some([r8, g8, b8])
+}
+
 /// Whether Windows' apps are dark: `AppsUseLightTheme` is 0 under the user's Personalize key
 /// (Windows 10 and 11). Absent (Windows 7 and 8) or unreadable: light.
 pub fn apps_use_dark_theme() -> bool {
