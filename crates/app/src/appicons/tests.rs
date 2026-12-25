@@ -697,6 +697,61 @@ fn resolved_items_are_bounded_too() {
     assert!(l.lock().chains.len() <= 3);
 }
 
+/// An icon as this look has it: a package's white in the dark look, black in the light one.
+fn look_load(_: &Source, px: u32, dark: bool) -> Option<Pixels> {
+    let c = if dark { 255 } else { 0 };
+    Some(Pixels {
+        w: px,
+        h: px,
+        rgba: [c, c, c, 255].repeat((px * px) as usize),
+    })
+}
+
+/// The window's look can change while it is open: the pictures read for the other look aren't
+/// shown in the new one, and are there again when it changes back. Only a packaged app's picture
+/// depends on the look: the others are read once.
+#[test]
+fn a_kept_picture_follows_a_change_of_the_look() {
+    let resolve: fn(&Known) -> Vec<Source> = |k| match &k.package {
+        Some(p) => vec![Source::Package(p.clone())],
+        None => vec![Source::Stock(Stock::Folder)],
+    };
+    let ctx = egui::Context::default();
+    let l = Loader::new(look_load, BUDGET, 100).resolving_with(resolve);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, l.clone()));
+    let app = Known {
+        package: Some("MadeUp.App".into()),
+        ..Default::default()
+    };
+    // The texture an item is drawn with, once it is read.
+    let drawn = |k: &Known, dark: bool| {
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+                draw_in(ui, k, r, dark);
+            });
+            out.textures_delta.clear();
+            assert!(l.settle(WAIT));
+            let image = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => r.brush.as_ref().map(|b| b.fill_texture_id),
+                _ => None,
+            });
+            if image.is_some() {
+                return image;
+            }
+        }
+        None
+    };
+    let light = drawn(&app, false).expect("the light look's picture");
+    let dark = drawn(&app, true).expect("the dark look's picture");
+    assert_ne!(light, dark);
+    assert_eq!(drawn(&app, false), Some(light));
+    assert_eq!(l.loads(), 2);
+    let folder = drawn(&Known::default(), false).expect("the folder's picture");
+    assert_eq!(drawn(&Known::default(), true), Some(folder));
+    assert_eq!(l.loads(), 3);
+}
+
 #[test]
 fn an_icon_lands_one_texel_on_each_physical_pixel() {
     for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
