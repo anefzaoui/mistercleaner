@@ -288,6 +288,8 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
     - ✅ "Removed apps" compares its journal with what Windows has now: an app that was put back, or not removed, and is gone all the same says so, and can be put back while there is a way back
     - ✅ After a crash, "not removed" is said ten minutes after the first look, however long the computer was off
     - ✅ The page says by itself when an earlier removal was cut in the middle, and a cut "Put back" is told from a cut removal
+    - ✅ An app that couldn't be put back says so when its row is looked at later, and can be tried again
+    - ✅ While another page of Mister Cleaner is at work, or its question is open, the page waits and goes on by itself; a removal or "Put back" waits ten seconds at most, then says that nothing was done ([#362](https://github.com/anefzaoui/mistercleaner/issues/362))
     - ✅ Twelve more apps and a codec the Microsoft Store no longer offers need a yes of their own before they go; for every other app the question has a link to its page in the Store, to look first
     - ✅ Before a codec goes, its question says that some photos, videos or sounds may no longer open
     - ✅ Windows Subsystem for Android stays, and so does any part of Windows nobody has looked up yet
