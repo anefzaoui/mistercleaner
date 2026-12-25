@@ -4,7 +4,6 @@ use image::{Rgba, RgbaImage};
 
 use super::super::tests::root;
 use super::*;
-use crate::theme;
 
 const WHITE: [u8; 3] = [255; 3];
 const BLACK: [u8; 3] = [0; 3];
