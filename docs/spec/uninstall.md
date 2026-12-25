@@ -54,11 +54,11 @@ too (`crates/app/src/win32/uninstaller.rs`).
 
 - **A question comes before every start.** The whole command stands first and stays in sight while the rest
   scrolls; in a window too low for it the button can't be pressed. Then the program, its publisher, its
-  version and whom it is installed for. What a program wrote about itself stands after a label, cut to one
-  line: it can't push the command away or pass for Mister Cleaner's own words. The question says that the
-  uninstaller may begin to remove at once, without another question, that it decides what goes, that Mister
-  Cleaner can't undo it, and who gives administrator rights. It can't be switched off and its answer isn't
-  kept.
+  version and whom it is installed for. When an uninstaller that isn't waited for any more may still be
+  open, it says that too. What a program wrote about itself stands after a label, cut to one line: it can't
+  push the command away or pass for Mister Cleaner's own words. The question says that the uninstaller may
+  begin to remove at once, without another question, that it decides what goes, that Mister Cleaner can't
+  undo it, and who gives administrator rights. It can't be switched off and its answer isn't kept.
 
 - **Rows of an earlier reading** say so above the list, when it couldn't be read again.
 - **The entry is read again** for the question, and once more after the yes. When it isn't what was shown,
@@ -78,21 +78,27 @@ too (`crates/app/src/win32/uninstaller.rs`).
   this PC's drives, is kept online only or is no program; when the command has no quotes and fits more than
   one program; when `NoRemove` is 1.
 - **No scripts:** not a `.bat` or `.cmd`.
-- **In the Windows folder only what is known is started:** Windows' installer and `rundll32`, by the rules
-  here, and the uninstallers that old installers put into that folder itself: InstallShield's (`IsUninst`,
-  `uninst`, `IsUn` or `unin` with a language's number), Visual Basic's (`st5unst`, `st6unst`), Installer
-  VISE's (`unvise32`) and Setup Factory's (`iun506`, `iun6002`). Every other program there is refused, also
-  one nobody has thought of, and the page says to use Windows' own list. Somewhere else a copy of one of
-  Windows' programs that do what they are told (`cmd`, `powershell`, `msbuild`, `reg`, `explorer` and the
-  like) is refused by its name.
-- **A short name is made long first.** A drive may keep `POWERS~1.EXE` beside `powershell.exe`, and both open
-  the file. The long name is judged, shown and started. When Windows doesn't say what a name with `~` and a
-  digit stands for, nothing starts.
-- **`rundll32`** is started only with a library
-  that is on this PC and none of Windows' own, which start whatever they are told; the exception is
-  `dfshim.dll`, which uninstalls ClickOnce programs. The library is named by its full path, ending in
-  `.dll` and without a link in it, or it is `dfshim.dll` alone: any other text Windows looks for in several
-  places. Its function is named, not given as a number (`#1`), which doesn't say what it does.
+- **In the Windows folder only what is known is started:** Windows' installer and `rundll32`, only from
+  `System32` and `SysWOW64` and by the rules here, and the uninstallers that old installers put into that
+  folder itself: InstallShield's (`IsUninst`, `uninst`, `IsUn` or `unin` with a language's number), Visual
+  Basic's (`st5unst`, `st6unst`), Installer VISE's (`unvise32`) and Setup Factory's (`iun506`, `iun6002`).
+  Every other program there is refused, also one nobody has thought of, and the page says that Mister
+  Cleaner doesn't know it and to use Windows' own list. Somewhere else a copy of one of Windows' programs
+  that do what they are told (`cmd`, `powershell`, `msbuild`, `reg`, `explorer` and the like) is refused by
+  its name.
+- **What an old uninstaller is told** is judged too: the file it follows (`-f` and the like) has to be on this
+  PC, and the library it loads (InstallShield's `-c`) has to be there, by its full path and ending in `.dll`.
+  With `-y` or `-a` it wouldn't ask, so it isn't started.
+- **A program goes by the path it really has**, as Windows gives it for the opened file. A drive may keep
+  `POWERS~1.EXE` beside `powershell.exe`, and a drive's letter can stand for a folder (`subst`), the Windows
+  folder too: the long name in the real folder is judged, shown and started. When Windows doesn't say it,
+  or it is on another computer, nothing starts.
+- **`rundll32`** is started only with a library that is on this PC and none of Windows' own, which start
+  whatever they are told; the exception is Windows' own `dfshim.dll` with its function `ShArpMaintain`,
+  spelled so, which uninstalls ClickOnce programs. Its other functions open such a program. The library is
+  named by its full path, ending in `.dll` and without a link in it, or it is `dfshim.dll` alone: any other
+  text Windows looks for in several places. Its function is named, not given as a number (`#1`), which
+  doesn't say what it does.
 - **The question shows all of it, or nothing is started:** a command over 1,000 characters, or with
   characters that can't be seen, look like a blank or turn the text around, is refused.
 - **A folder written with a dot or a space at its end** (`Example Inc.`) goes by the name it has: Windows
@@ -112,6 +118,8 @@ too (`crates/app/src/win32/uninstaller.rs`).
 
 - A copy of one of Windows' programs outside the Windows folder that was given another name isn't known for
   what it is.
+- What the file says that an old uninstaller follows isn't read, nor what a library's function does that
+  another maker's `rundll32` command names: it is known by its name only.
 - The path and the arguments are compared after the yes, not the file itself. An uninstaller that is
   replaced at the same path between the question and the start isn't noticed. Without an administrator's
   rights of our own, whoever can do that has the account's rights already.
