@@ -95,3 +95,12 @@ fn a_white_glyph_stands_on_its_tiles_colour_in_the_light_look() {
     let shown = corner_and_middle(&app.shown(true));
     assert_eq!(shown, (NOTHING, solid(WHITE)));
 }
+
+#[test]
+fn a_tile_colour_can_be_a_name() {
+    for (name, colour) in [("black", BLACK), ("darkSlateBlue", [72, 61, 139])] {
+        let app = App::new(name).glyph(UNPLATED, WHITE);
+        let shown = corner_and_middle(&app.shown(false));
+        assert_eq!(shown, (solid(colour), solid(WHITE)), "{name}");
+    }
+}
