@@ -153,7 +153,8 @@ pub struct Offer {
     pub more: usize,
     /// The report is longer than an issue takes ([`PASTES_WHOLE`]).
     pub long: bool,
-    /// A memory dump is beside the report: the window says not to give it away.
+    /// A memory dump is in the reports' folder, this report's or an older one's: the window leads to
+    /// that folder, and says not to give it away.
     pub dump: bool,
     /// The report was copied (the button says so).
     pub copied: bool,
@@ -208,7 +209,7 @@ impl Offer {
     pub fn new(report: Report, more: usize) -> Offer {
         Offer {
             long: report.text.chars().count() > PASTES_WHOLE,
-            dump: report.path.with_extension("dmp").is_file(),
+            dump: report.path.parent().is_some_and(has_dump),
             report,
             more,
             copied: false,
@@ -383,18 +384,26 @@ const HEADING: Style = Style {
     underline: false,
 };
 
+/// Does `folder` hold a memory dump?
+fn has_dump(folder: &std::path::Path) -> bool {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files
+        .map(|f| f.path())
+        .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dmp")))
+}
+
 /// What the window says above the report.
 const SAID: [&str; 4] = [
     "A report of what went wrong was saved on this computer. Nothing has been sent.",
     "To help fix it, click Copy report, then Report on GitHub, and paste it into the form that opens.",
     "The form opens empty. What you put there goes to GitHub, and is public once you submit it.",
-    "The report names your Windows, processor, this program's folder, and programs that load into it.",
+    "The report names your Windows, processor, this program's folder and what loads into it, and ends with the log's last lines.",
 ];
 
-/// What it says when a memory dump is beside the report. Explorer may hide both files' endings, so
+/// What it says when a memory dump is in the report's folder. Explorer may hide both files' endings, so
 /// it doesn't tell the two apart: nothing from the folder has to be attached.
 const DUMP: &str =
-    "Don't attach files from the report's folder: the .dmp file there can hold private data.";
+    "Don't attach files from the report's folder: a .dmp file there can hold private data.";
 
 /// Draw the report window over `full` (the main window's client area), the main window dimmed
 /// and out of reach behind it. What the person asked for, if anything, comes back for the app to
