@@ -160,7 +160,8 @@ pub enum Refused {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Refused(Refused),
-    /// Another Mister Cleaner has the journal open: try again later.
+    /// Another Mister Cleaner has the journal open, or another program (a virus scanner, a backup) has
+    /// its folder in use: try again later.
     InUse,
     /// The folder can be written by other accounts: not used.
     Insecure(String),
@@ -244,6 +245,12 @@ impl Place {
             end: Box::new(end),
         });
         Ok(Place { act, one })
+    }
+
+    /// Itself, which was taken for `act`.
+    fn of(self, act: Act) -> Place {
+        debug_assert_eq!(self.act, act, "the place of another act");
+        self
     }
 
     /// The run that is to be stopped as Mister Cleaner ends.
@@ -446,14 +453,15 @@ pub(super) fn this_accounts() -> Result<(crate::win32::changes::Win32System, Con
 
 /// For an act with a thread of its own: the engine, open until it is dropped, and what a crash had
 /// cut. Refused while the act is closed or another page is at work. `kept`: the place of the engine
-/// that was open before ([`Own::close`]). Never on the window's thread.
+/// that was open before ([`Own::close`]); it is that act's own, so its act counts, and `act` has to be
+/// the same. Never on the window's thread.
 #[cfg(all(windows, not(test)))]
 pub fn here(
     act: Act,
     kept: Option<Place>,
 ) -> Result<(Own<crate::win32::changes::Win32System>, Recovery), Failure> {
     let place = match kept {
-        Some(place) => place,
+        Some(place) => place.of(act),
         None => Place::take(act, closed(act), &ONE, || {})?,
     };
     let (system, config) = this_accounts()?;
@@ -489,7 +497,7 @@ fn opened(
     kept: Option<Place>,
 ) -> Result<(Own<mcl_changes::fake::FakeSystem>, Recovery), Failure> {
     let place = match kept {
-        Some(place) => place,
+        Some(place) => place.of(act),
         None => Place::take(act, None, one, || {})?,
     };
     Ok(Own::open(place, system, made_up_config(dir))?)
