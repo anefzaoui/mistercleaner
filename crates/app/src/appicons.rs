@@ -1546,7 +1546,7 @@ pub fn draw(ui: &Ui, k: &Known, r: Rect) {
 }
 
 /// [`draw`] in the dark look or the light one.
-fn draw_in(ui: &Ui, k: &Known, r: Rect, _dark: bool) {
+fn draw_in(ui: &Ui, k: &Known, r: Rect, dark: bool) {
     let ctx = ui.ctx();
     let (at, px) = place(r, ctx.pixels_per_point());
     let loader = loader(ctx);
@@ -1562,7 +1562,8 @@ fn draw_in(ui: &Ui, k: &Known, r: Rect, _dark: bool) {
         let key = Key {
             source: source.clone(),
             px,
-            dark: false,
+            // Only an app's picture differs: the others are read once for both looks.
+            dark: dark && matches!(source, Source::Package(_)),
         };
         match loader.status(&key) {
             Status::Loading => {
