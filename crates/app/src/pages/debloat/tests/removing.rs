@@ -636,6 +636,35 @@ fn what_the_journal_has_as_there_is_said_to_be_gone_when_it_is() {
     }
 }
 
+/// The day of the removal had a way back that isn't there any more, or the other way round: a row says
+/// and offers what holds today.
+#[test]
+fn a_gone_apps_way_back_is_todays() {
+    use super::super::removed::{FIRST, List};
+    let apps = Apps::new(packages());
+    let app = &apps.apps[0];
+    let none = |_: &Past| Known::default();
+    for state in [PastState::Removed, PastState::Gone] {
+        for then in [Back::Here, Back::Store, Back::Nowhere] {
+            let row = |today| {
+                let mut old = past((1, 1), app, state);
+                (old.info.back, old.today) = (then, Today::Gone(today));
+                let list = List::new(&[], &[old], &|_| false, &|_| String::new(), &none);
+                list.entry(FIRST).unwrap().clone()
+            };
+            let never = row(Some(Back::Nowhere));
+            assert!(!never.can_return() && never.store_page().is_none());
+            assert!(!never.sentence().contains("may still have it"));
+            let lost = row(None);
+            assert!(!lost.can_return() && lost.store_page().is_some());
+            assert!(lost.sentence().contains("Windows doesn't say"));
+            for way in [Back::Here, Back::Store] {
+                assert!(row(Some(way)).can_return(), "{then:?} {way:?}");
+            }
+        }
+    }
+}
+
 /// An app Windows can't be asked about isn't called gone, nor can it be put back.
 #[test]
 fn an_app_that_cant_be_looked_at_isnt_called_gone() {

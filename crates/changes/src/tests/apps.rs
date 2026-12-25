@@ -794,6 +794,44 @@ fn an_app_not_removed_that_is_gone_has_its_way_back() {
     }
 }
 
+/// Windows can't be asked right after the try: the app was gone before it, so it is gone as far as is
+/// known, and nobody is said to be still removing it.
+#[test]
+fn a_put_back_again_that_cant_be_looked_at_isnt_a_removal_not_known() {
+    for stayed in [false, true] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let no = UndoOptions::default();
+        if stayed {
+            let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+            env.fake.fail(Op::RemovePackage, 0, late);
+            run(&mut engine, vec![first]);
+            drop(engine);
+            env.fake.at_work(Some(false));
+            env.fake.advance(HOURS);
+            engine = theirs(&env).0;
+            assert_eq!(status(&engine, 1), Status::Failed { partial: false });
+        } else {
+            run(&mut engine, vec![first]);
+            engine.undo_change(1, 1, no).expect("put back");
+        }
+        env.fake.take_package(&one);
+        env.fake
+            .before_op(Op::RegisterApp, 0, |f| f.hide_apps(true));
+        assert!(engine.undo_change(1, 1, no).is_err());
+        let step = |e: &Engine<FakeSystem>| {
+            let s = &e.batch(1).expect("batch").steps[&1];
+            (s.status.clone(), s.looked)
+        };
+        assert_eq!(step(&engine), (Status::Done, true), "stayed: {stayed}");
+        drop(engine);
+        // The next start reads the same.
+        env.fake.hide_apps(false);
+        assert_eq!(step(&theirs(&env).0), (Status::Done, true));
+    }
+}
+
 /// One batch with a file, a value of the registry that Windows couldn't put on the disk, and an app,
 /// then the power goes: each is judged by its own kind, and none holds another back.
 /// A guard, not a fault that was found.

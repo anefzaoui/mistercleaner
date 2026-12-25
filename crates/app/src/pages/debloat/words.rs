@@ -505,6 +505,40 @@ mod tests {
         assert!(told.contains("Microsoft says"));
     }
 
+    /// The Store is named only for an app it may still have.
+    #[test]
+    fn an_app_that_left_the_store_isnt_looked_for_there() {
+        let store = "The Microsoft Store may still have it";
+        assert!(not_back("Paint", None, &NotBack::Failed).contains(store));
+        for left in [LeftStore::Told, LeftStore::Seen] {
+            let said = not_back("Paint 3D", Some(left), &NotBack::Failed);
+            assert!(said.starts_with("Paint 3D couldn't be put back"), "{said}");
+            assert!(!said.contains(store), "{said}");
+            assert!(said.contains("no other way"), "{said}");
+        }
+    }
+
+    /// That an app didn't come from the Store is said only when Windows said so.
+    #[test]
+    fn where_an_app_came_from_is_said_only_as_windows_said_it() {
+        let didnt = "didn't come from the Microsoft Store";
+        let elsewhere = comes_back(Back::Nowhere, None, Some(false));
+        assert!(elsewhere.contains(didnt), "{elsewhere}");
+        let unread = comes_back(Back::Nowhere, None, None);
+        assert!(!unread.contains(didnt), "{unread}");
+        assert!(
+            unread.contains("Windows couldn't say where it came from"),
+            "{unread}"
+        );
+        // The journal doesn't keep where it came from.
+        let gone = came_back(Back::Nowhere, None);
+        assert!(!gone.contains(didnt), "{gone}");
+        assert!(gone.contains("knows no way") && gone.contains("installer"));
+        for n in [1, 2] {
+            assert!(not_ticked(n).contains("known to be from the Microsoft Store"));
+        }
+    }
+
     #[test]
     fn the_ticked_line_says_what_isnt_known_and_isnt_seen() {
         assert_eq!(ticked(2, 3 << 20, true, 0), "Ticked: 2 apps, 3.0 MB.");
