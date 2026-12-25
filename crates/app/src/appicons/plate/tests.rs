@@ -185,3 +185,16 @@ fn a_full_colour_icon_stays_exactly_as_it_is() {
         }
     }
 }
+
+#[test]
+fn a_black_glyph_does_not_vanish_in_the_dark_look() {
+    let app = App::new("#FFB900").glyph(UNPLATED, BLACK);
+    let shown = corner_and_middle(&app.shown(true));
+    assert_eq!(shown, (solid([255, 185, 0]), solid(BLACK)));
+    let shown = corner_and_middle(&app.shown(false));
+    assert_eq!(shown, (NOTHING, solid(BLACK)));
+    // Only a picture for light places, and a tile as black as the glyph.
+    let app = App::new("black").glyph(LIGHT_UNPLATED, BLACK);
+    let shown = corner_and_middle(&app.shown(true));
+    assert_eq!(shown, (solid(ACCENT), solid(BLACK)));
+}
