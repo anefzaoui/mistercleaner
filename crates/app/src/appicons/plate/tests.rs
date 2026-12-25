@@ -114,3 +114,17 @@ fn a_white_glyph_of_a_transparent_tile_stands_on_the_accent_colour() {
         assert_eq!(shown, (solid(ACCENT), solid(WHITE)), "{tile:?}");
     }
 }
+
+#[test]
+fn a_plate_never_has_its_glyphs_own_colour() {
+    // A white glyph on a white tile: the accent colour instead.
+    let app = App::new("#FFFFFF").glyph(UNPLATED, WHITE);
+    let shown = corner_and_middle(&app.shown(false));
+    assert_eq!(shown, (solid(ACCENT), solid(WHITE)));
+    // An accent colour as pale, or none to be had: Mister Cleaner's blue.
+    let ours = theme::LIGHT.accent;
+    for accent in [(|| Some([250, 250, 250])) as fn() -> _, || None] {
+        let shown = corner_and_middle(&app.with_accent(false, accent));
+        assert_eq!(shown, (ours.to_array(), solid(WHITE)));
+    }
+}
