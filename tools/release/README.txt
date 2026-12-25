@@ -37,19 +37,20 @@ What only reads and shows:
 - Custom Clean. Tick items and choose Analyze: it lists the files each item would remove, and their
   sizes.
 - Tools: Startup. The programs that start with Windows. Its other three tabs are empty.
+- Tools: Uninstall. The installed programs. Its Uninstall button is off.
 - System Info: Summary, Operating System, CPU, RAM, Motherboard, Storage, Network. What is in this PC.
 - System Info: Graphics, Optical Drives, Audio, Peripherals. Few facts so far, or none.
 - Debloat: Apps. Your Store apps, with their sizes.
+- Options: About. The version, the licence and where the source is.
 
-What is empty, or only drawn: its buttons do nothing.
+What isn't built yet: each page says so, and what it will do.
 - Health Check.
 - Registry.
-- Tools: Uninstall, Software Updater, Browser Plugins, Disk Analyzer, Duplicate Finder, System
-  Restore, Drive Wiper.
+- Tools: Software Updater, Browser Plugins, Disk Analyzer, Duplicate Finder, System Restore, Drive
+  Wiper.
 - Debloat: Windows Components, Privacy, AI Features, Edge and Others, Update Settings, Performance,
   Services and Tasks, Network, Security, Taskbar and Start, File Explorer, Desktop and Input.
-- Options: Cookies, Include, Exclude, Scheduling, Smart Cleaning, Users, Updates, Advanced, Privacy,
-  About.
+- Options: Cookies, Include, Exclude, Scheduling, Smart Cleaning, Users, Updates, Advanced, Privacy.
 
 KNOWN LIMITS
 * The window needs a graphics driver with OpenGL 2.0 or later. Without one, in many virtual machines
