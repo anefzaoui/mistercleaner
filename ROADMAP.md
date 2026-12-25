@@ -74,13 +74,14 @@ changelog says.
     - ✅ Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
     - ✅ The rule on unsafe code names its one exception: test programs that crash or attach on purpose (`crashy`), per function, each with its reason
-    - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub through a pre-filled issue; nothing is sent by itself)
+    - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub: an empty form opens, and the person pastes the report; nothing is sent by itself)
     - ✅ A test's dump of the app is written of a process of its own, never of the test program: dumping it stopped the tests beside it, and a log test ran out of time ([#94](https://github.com/anefzaoui/mistercleaner/issues/94))
     - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The report window's Open folder and Report on GitHub: a failure of the desktop's shell is turned into plain text inside its COM scope, so it can no longer crash the app ([#108](https://github.com/anefzaoui/mistercleaner/issues/108))
       - ✅ Its test fails when the fix is taken out: the error's type is pinned, and one with a COM error object is tried ([#115](https://github.com/anefzaoui/mistercleaner/issues/115))
     - ✅ The app's helpers are started more safely ([#124](https://github.com/anefzaoui/mistercleaner/issues/124))
     - ✅ A tester's report is read with the `.pdb` kept from its program's build: function, file and line, for both kinds of program; another build's `.pdb` is refused ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+    - ✅ The report's window says that the log's last lines are in it, and warns of an older report's memory dump too; a failed step of Custom Clean logs no file's name that a panic's message quotes ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
     - ✅ The crash monitor keeps to its own folders and its own app: the crashes and log folders are held as the data folder is, with one rule for links; every dump is of the app itself, tried again only while the app is there; one time limit for a whole hello; the app is built without the native symbol reader ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
     - ✅ What the crash monitor keeps to is tested on the built program itself; the app is told from any other process by its open pipe, not by the clock; a report without a snapshot says why, and no empty file is left ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
@@ -126,6 +127,7 @@ changelog says.
   - 🔄 Restore points can be cancelled, and none waits without end: a page gets the stage to show and a Cancel, a cancelled point is finished, then its removal tried (never an older one's), every WMI question has a limit, and an error keeps the point's number; proved in the Windows 11, Windows 10 and Windows 7 test machines, Run Cleaner's page next ([#152](https://github.com/anefzaoui/mistercleaner/issues/152), [#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ A cancelled point on a very slow disk is given more time to be finished before its helper gives up, as is the next one waiting for it: making one took nine minutes in a test machine ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
     - ✅ Closing Mister Cleaner, or a crash, while Windows makes a restore point no longer cuts it, which could have cost the last older one: the helper stays until the point is whole ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
+    - ✅ The program's own restore point helper answers nobody until something in the app takes a restore point: typed by hand, it made one ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
     - ✅ A cancelled restore point no longer costs an older one after one sleep of the PC or one hang of the disk: that time doesn't count as time the older ones have lasted, nor does a sleep use up the time Windows has to finish the point ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
@@ -147,6 +149,7 @@ changelog says.
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
     - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
     - ✅ Startup's and Uninstall's lists: each program's own icon
+    - ✅ A Store app's icon can be seen in both looks: the picture made for light places in the light one, else a white glyph (or a black one in the dark look) on the app's own colour, or Mister Cleaner's blue when it names none
     - 📋 System Info's lists and the rest
 
 ## Later
@@ -239,6 +242,7 @@ Phase E, the classic cleaner's features done properly:
     - ✅ Agreed: a program's own uninstaller may be started, which can't be undone by us, with a question before every start ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
     - ✅ The rules for what is started, and when nothing is
     - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; closed in every build until it is proven in test machines
+    - ✅ Of the programs in the Windows folder only known uninstallers are started, a program goes by the path it really has and not by a short name or another drive's letter, what `rundll32` and old uninstallers are told is judged, and an uninstaller that never closes can be left with "Don't wait for it"
   - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share

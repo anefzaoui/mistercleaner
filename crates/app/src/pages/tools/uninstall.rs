@@ -43,6 +43,11 @@ const OFF: &str = "Not available yet. Mister Cleaner only shows this list for no
 /// The same once Uninstall works.
 const OTHERS_OFF: &str = "Repair, Rename, Delete and saving the list aren't available yet.";
 
+/// Beside an uninstaller that is open, for one that never closes.
+const DONT_WAIT: &str = "Don't wait for it";
+const DONT_WAIT_SAYS: &str =
+    "Another program can be uninstalled then. The uninstaller that is open isn't touched.";
+
 /// What this list leaves out.
 const STORE: &str = "Store apps aren't listed here. They are in Debloat > Apps.";
 
@@ -501,7 +506,19 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     let id = Id::unique("tools-news");
     match (open, st.asking.says()) {
         // What just happened may take more lines.
-        (true, Some(says)) => store = store.max(parts::news(ui, id, r, 314.0, &says) + 14.0),
+        (true, Some(says)) => {
+            let mut end = parts::news(ui, id, r, 314.0, &says);
+            if st.asking.waits() {
+                end += 7.0;
+                if parts::link(ui, r, DONT_WAIT, end, DONT_WAIT_SAYS) {
+                    st.asking.dont_wait();
+                    st.due.ask();
+                    ui.ctx().request_repaint();
+                }
+                end += 14.0;
+            }
+            store = store.max(end + 14.0);
+        }
         (true, None) => parts::aside(ui, r, 314.0, OTHERS_OFF),
         (false, _) => parts::aside(ui, r, 314.0, OFF),
     }

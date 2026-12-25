@@ -411,11 +411,12 @@ static IS_DARK: AtomicBool = AtomicBool::new(false);
 
 /// The theme in use.
 pub fn get() -> &'static Theme {
-    if IS_DARK.load(Ordering::Relaxed) {
-        &DARK
-    } else {
-        &LIGHT
-    }
+    if is_dark() { &DARK } else { &LIGHT }
+}
+
+/// Whether the dark theme is in use.
+pub fn is_dark() -> bool {
+    IS_DARK.load(Ordering::Relaxed)
 }
 
 /// Uses the dark theme or the light one from now on.
@@ -626,6 +627,7 @@ mod tests {
                 ("Tools header title, hovered", t.text, t.header_hot, 4.5),
                 ("Tools header title, held", t.text, t.header_press, 4.5),
                 ("Tools header title, sorted", t.text, t.header_sorted, 4.5),
+                ("Tools link", t.panel_text, t.page_bg, 4.5),
                 ("sort chevron, sorted", t.sort_arrow, t.header_sorted, 3.0),
                 ("sort chevron, hovered", t.sort_arrow, t.header_hot, 3.0),
                 ("sort chevron, held", t.sort_arrow, t.header_press, 3.0),

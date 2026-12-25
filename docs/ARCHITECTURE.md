@@ -729,6 +729,8 @@ the system only, and held open without delete sharing while the engine lives. A 
 is asked of a helper run of the app itself (`mistercleaner --restore-point <description>`,
 no window, no console): `SRSetRestorePointW` needs its caller's COM security opened first
 (`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
+In a program people get the helper answers only once an act that takes a restore point is switched on
+(`RESTORE_POINT` in `crates/app/src/abilities.rs`); until then it ends at once and asks Windows nothing.
 Windows finishes the point's snapshot for the process that asked, after it was ended, and drops it
 if that process is gone; it may have deleted the oldest point to make room by then. So the helper
 stays until the app says that the point is listed. When the app is closed or crashes, waits no

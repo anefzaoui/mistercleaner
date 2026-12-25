@@ -23,7 +23,9 @@ use std::time::Duration;
 use egui::{Color32, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use image::{ImageBuffer, Rgba, imageops};
 
-use crate::icons;
+use crate::{icons, theme};
+
+mod plate;
 
 /// An icon's pixels: `w` x `h`, RGBA with straight (not premultiplied) alpha, rows top first.
 #[derive(Clone, Debug, PartialEq)]
@@ -763,11 +765,37 @@ pub fn manifest_logo(xml: &str) -> Option<String> {
     Some(xml[start..start + end].trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// The ground a packaged app's logo is shown on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    Light,
+    Dark,
+    /// A plate of the tile's colour: only the pictures made for one.
+    Plate,
+}
+
+impl On {
+    /// How well a variant with the qualifiers `q` suits this ground; None when it isn't for it.
+    /// `altform-unplated` is the picture for a dark taskbar (in full colour, or a white glyph),
+    /// `altform-lightunplated` the one for light places; one without either is the tile's.
+    fn suits(self, q: &[&str]) -> Option<u8> {
+        let light = q.contains(&"altform-lightunplated");
+        let unplated = q.contains(&"altform-unplated");
+        match self {
+            On::Light if light => Some(2),
+            On::Dark if light => Some(0),
+            On::Light => Some(u8::from(unplated)),
+            On::Dark => Some(1 + u8::from(unplated)),
+            On::Plate => (!light && !unplated).then_some(0),
+        }
+    }
+}
+
 /// One variant of a packaged app's logo and how well it fits.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Fit {
-    /// Made to show without the tile's coloured plate (full colour), not a plate's glyph.
-    unplated: bool,
+    /// How well it suits the ground it is shown on.
+    suits: u8,
     /// At least the size asked (so only ever reduced).
     big_enough: bool,
     /// The nearer the size asked, the better.
@@ -775,10 +803,11 @@ struct Fit {
 }
 
 /// The file of `logo` (a path relative to the package's folder, as its manifest names it) that
-/// best fits `px` pixels: Windows keeps each logo in qualified variants beside the plain name
-/// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); a full-colour one, the
-/// smallest at least `px` wide, else the largest. High-contrast variants are left out.
-pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
+/// best fits `px` pixels on the ground `on`: Windows keeps each logo in qualified variants beside
+/// the plain name (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); of those
+/// that suit the ground best, the smallest at least `px` wide, else the largest. High-contrast
+/// variants are left out.
+pub fn package_asset(root: &Root, logo: &str, px: u32, on: On) -> Option<PathBuf> {
     // The plain name needn't exist (only its variants may), so its folder is the one checked.
     let rel = logo.trim().replace('\\', "/");
     let (sub, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
@@ -816,12 +845,15 @@ pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
         {
             continue;
         }
+        let Some(suits) = on.suits(&q) else {
+            continue;
+        };
         let Some((w, h)) = root.dimensions(&e.path()) else {
             continue;
         };
         let size = w.min(h);
         let fit = Fit {
-            unplated: q.contains(&"altform-unplated"),
+            suits,
             big_enough: size >= px,
             nearness: std::cmp::Reverse(size.abs_diff(px)),
         };
@@ -830,12 +862,6 @@ pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
         }
     }
     best.map(|(_, p)| p)
-}
-
-/// A packaged app's logo file for `px` pixels, from its install folder.
-pub fn package_logo(root: &Root, px: u32) -> Option<PathBuf> {
-    let xml = root.manifest(&root.dir().join("AppxManifest.xml"))?;
-    package_asset(root, &manifest_logo(&xml)?, px)
 }
 
 /// A browser extension's folder (`<profile>\\Extensions\\<id>`) to read its icon from: its
@@ -980,8 +1006,9 @@ pub fn fit(p: Pixels, px: u32) -> Pixels {
 
 /// One source's icon at `px` x `px` physical pixels, read from the system; None when it has
 /// none. Slow (files, the shell, SetupAPI): only on the loader's thread or in a test. Bundled
-/// icons aren't read here: [`draw`] draws them as `icons::draw` does.
-pub fn load(source: &Source, px: u32) -> Option<Pixels> {
+/// icons aren't read here: [`draw`] draws them as `icons::draw` does. `dark`: for the dark look
+/// (only a packaged app's logo differs by it).
+pub fn load(source: &Source, px: u32, dark: bool) -> Option<Pixels> {
     let px = px.clamp(1, 256);
     let local = |p: &Path| is_local(p, &Live);
     let p = match source {
@@ -990,7 +1017,7 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
         Source::Package(name) if is_package_name(name) => package_folder(name)
             .filter(|f| local(f))
             .and_then(|f| Root::new(&f))
-            .and_then(|r| png_file(&r, &package_logo(&r, px)?)),
+            .and_then(|r| plate::picture(&r, px, dark)),
         Source::Package(_) => None,
         Source::Extension { profile, id } => {
             extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
@@ -1015,7 +1042,7 @@ fn app_path(_: &str) -> Option<String> {
 
 #[cfg(windows)]
 fn package_folder(name: &str) -> Option<PathBuf> {
-    crate::win32::icon::package_folder(name)
+    crate::pages::debloat::made_up_folder(name).or_else(|| crate::win32::icon::package_folder(name))
 }
 
 #[cfg(not(windows))]
@@ -1098,6 +1125,8 @@ fn com() {}
 pub struct Key {
     pub source: Source,
     pub px: u32,
+    /// Read for the dark look.
+    pub dark: bool,
 }
 
 /// Where one icon is.
@@ -1168,7 +1197,7 @@ pub type Spawn = fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>;
 #[derive(Clone)]
 pub struct Loader {
     shared: Arc<Shared>,
-    load: fn(&Source, u32) -> Option<Pixels>,
+    load: fn(&Source, u32, bool) -> Option<Pixels>,
     resolve: fn(&Known) -> Vec<Source>,
     spawn: Spawn,
     /// The most bytes of pixels kept; the least recently used go first.
@@ -1206,7 +1235,7 @@ fn spawn_thread(work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
 
 impl Loader {
     pub fn new(
-        load: fn(&Source, u32) -> Option<Pixels>,
+        load: fn(&Source, u32, bool) -> Option<Pixels>,
         budget: usize,
         max_entries: usize,
     ) -> Self {
@@ -1396,7 +1425,7 @@ impl Loader {
 /// is gone (it holds only a weak reference, so it never keeps the loader alive).
 fn work(
     shared: Weak<Shared>,
-    load: fn(&Source, u32) -> Option<Pixels>,
+    load: fn(&Source, u32, bool) -> Option<Pixels>,
     resolve: fn(&Known) -> Vec<Source>,
     budget: usize,
     max_entries: usize,
@@ -1445,8 +1474,8 @@ fn work(
                 evict(&mut s, budget, max_entries, None);
             }
             Job::Load(key) => {
-                let got =
-                    std::panic::catch_unwind(|| load(&key.source, key.px)).unwrap_or_else(|_| {
+                let got = std::panic::catch_unwind(|| load(&key.source, key.px, key.dark))
+                    .unwrap_or_else(|_| {
                         tracing::error!(
                             "reading an icon panicked ({} at {} px): shown as having none",
                             kind_of(&key.source),
@@ -1533,6 +1562,11 @@ fn place(r: Rect, ppp: f32) -> (Rect, u32) {
 /// (no stand-in flashing first) and the window is drawn again shortly; a source without an icon
 /// passes to the next; our own bundled icon ends every list.
 pub fn draw(ui: &Ui, k: &Known, r: Rect) {
+    draw_in(ui, k, r, theme::is_dark());
+}
+
+/// [`draw`] in the dark look or the light one.
+fn draw_in(ui: &Ui, k: &Known, r: Rect, dark: bool) {
     let ctx = ui.ctx();
     let (at, px) = place(r, ctx.pixels_per_point());
     let loader = loader(ctx);
@@ -1548,6 +1582,8 @@ pub fn draw(ui: &Ui, k: &Known, r: Rect) {
         let key = Key {
             source: source.clone(),
             px,
+            // Only an app's picture differs: the others are read once for both looks.
+            dark: dark && matches!(source, Source::Package(_)),
         };
         match loader.status(&key) {
             Status::Loading => {
@@ -1697,7 +1733,7 @@ pub fn dump(dir: &Path) -> std::io::Result<String> {
                 .iter()
                 .find_map(|s| match s {
                     Source::Bundled(k) => Some((bundled(*k, px), s)),
-                    _ => load(s, px).map(|p| (p, s)),
+                    _ => load(s, px, false).map(|p| (p, s)),
                 })
                 .map_or((None, "nothing".to_string()), |(p, s)| {
                     (Some(p), kind_of(s))

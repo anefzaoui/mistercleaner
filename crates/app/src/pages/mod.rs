@@ -10,7 +10,7 @@ use crate::navlist::NavList;
 use crate::theme;
 
 pub(crate) mod custom;
-mod debloat;
+pub(crate) mod debloat;
 pub mod dialog;
 mod health;
 pub(crate) mod options;

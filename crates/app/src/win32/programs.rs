@@ -411,6 +411,11 @@ impl Pc for ThisPc {
         look_at(Path::new(&whole))
     }
 
+    fn final_path(&self, path: &Path) -> Option<PathBuf> {
+        let file = super::open_entry(&asked_as(path), super::SHARE_ALL).ok()?;
+        super::final_path(&file).ok()
+    }
+
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         use std::io::Read;
         let mut out = Vec::new();
@@ -552,6 +557,44 @@ mod tests {
         KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, RegCreateKeyExW,
         RegDeleteTreeW, RegSetValueExW,
     };
+
+    /// A file goes by the path it really has: a short name the drive keeps is told by its long one,
+    /// folders too, and another way to its folder by the folder. What isn't there has none. (A drive's
+    /// letter that stands for a folder isn't made here: the whole account would see it.)
+    #[test]
+    fn a_file_goes_by_the_path_it_has() {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let scratch = scratch();
+        let folder = scratch.path().join("A folder with a long name");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("an uninstaller with a long name.exe");
+        std::fs::write(&file, "made up").unwrap();
+        // As Windows itself says it: the temporary folder may be given in short names.
+        let long = ThisPc.final_path(&file).unwrap();
+        assert_eq!(long.file_name(), file.file_name());
+        assert_eq!(ThisPc.final_path(&long).as_ref(), Some(&long));
+        let asked = wide(&long.to_string_lossy());
+        let mut buf = [0u16; 512];
+        // SAFETY: a NUL-terminated path; `buf` holds as many characters as it says.
+        let n = unsafe { GetShortPathNameW(asked.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        let short = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
+        println!("the drive keeps short names: {}", short != long);
+        assert!(short.is_file());
+        assert_eq!(ThisPc.final_path(&short).as_ref(), Some(&long));
+        assert_eq!(ThisPc.final_path(&long.with_file_name("GONE~1.EXE")), None);
+        // A long name that only looks like a short one is what it is.
+        let own = long.with_file_name("tool~1 of ours.exe");
+        std::fs::write(&own, "made up").unwrap();
+        assert_eq!(ThisPc.final_path(&own), Some(own));
+        // Windows' own folder by the name a 32-bit program needs, or this one's own.
+        let windows = super::super::machine_folders().windows.unwrap();
+        let system = windows.join("System32").join("msiexec.exe");
+        let real = ThisPc.final_path(&system).unwrap();
+        assert!(
+            real.to_string_lossy()
+                .eq_ignore_ascii_case(&system.to_string_lossy())
+        );
+    }
 
     /// A key of this test's own under the account's, gone at its end.
     struct TestKey(String);

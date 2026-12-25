@@ -114,6 +114,11 @@ impl State {
     }
 }
 
+/// The folder a made-up app's icon is read from ([`demo::folder`]).
+pub(crate) fn made_up_folder(package: &str) -> Option<std::path::PathBuf> {
+    demo::folder(package)
+}
+
 /// The rows as they are shown, and what they were worked out from.
 #[derive(Default)]
 struct View {
@@ -1171,7 +1176,7 @@ mod tests {
             // As the loader does: the first of its sources that gives a picture.
             let found = resolve(&row.icon, &Live)
                 .into_iter()
-                .find(|s| matches!(s, Source::Bundled(_)) || load(s, 16).is_some());
+                .find(|s| matches!(s, Source::Bundled(_)) || load(s, 16, false).is_some());
             let real = matches!(found, Some(Source::Package(_)));
             own += usize::from(real);
             sized += usize::from(matches!(row.size, Size::Bytes(_) | Size::Entry(_)));

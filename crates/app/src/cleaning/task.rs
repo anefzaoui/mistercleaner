@@ -44,7 +44,8 @@ fn spawn<T: Send + 'static>(
             #[cfg(windows)]
             crate::win32::quiet_thread_errors();
             // Caught as the crash reports know (caught.rs): a failure here, no report.
-            let answer = crate::caught::catch(work).map_err(|payload| panic_text(payload.as_ref()));
+            let answer =
+                crate::caught::catch(work).map_err(|payload| crate::caught::text(&*payload));
             if let Err(why) = &answer {
                 tracing::error!("Custom Clean: {what} failed: a panic ({why})");
             }
@@ -56,15 +57,6 @@ fn spawn<T: Send + 'static>(
         tracing::error!("Custom Clean: no thread for {name}: {e}");
     }
     rx
-}
-
-/// A panic's message, when it has one.
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "no message".to_string())
 }
 
 /// This frame's answer from a task's channel. An ended channel is a failure, never "not yet".
@@ -436,6 +428,18 @@ mod tests {
             assert!(Instant::now() < until, "no result in time");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Why a task failed goes into the log, whose last lines are in a crash report: the text a panic
+    /// quotes, which can be the name of a person's file, is left out (as Rust 1.95 said it).
+    #[test]
+    fn a_failed_task_names_no_file() {
+        let raw = "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `Zoé.txt`";
+        let rx = spawn("task-test", move || -> () { panic!("{raw}") }, || {});
+        let why = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        let why = why.unwrap_err();
+        assert!(why.starts_with("byte index 3"), "{why}");
+        assert!(!why.contains("txt"), "{why}");
     }
 
     const INI: &str = "\

@@ -36,6 +36,12 @@ pub const REMOVE_APPS: bool = false;
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
 
+/// Not an act either: whether one is there that changes what is the whole computer's. The change engine
+/// asks for a restore point before each of those, of a helper run of the program (`--restore-point`),
+/// which answers nobody while this is `false`. (Startup's switch and the removal of the account's own
+/// Store apps take none: that needs an administrator.)
+pub const RESTORE_POINT: bool = CLEAN || FIX_REGISTRY || UNINSTALL;
+
 #[cfg(all(test, windows))]
 mod tests {
     use egui::{Context, Pos2, RawInput, Rect, Sense, pos2, vec2};

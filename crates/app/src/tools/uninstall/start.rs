@@ -12,6 +12,7 @@ use super::super::command::{self, Line};
 use super::super::plain::shows;
 use super::super::{Found, Hive, Pc, file_to_start};
 use super::{Program, UNINSTALL, Values, product, program};
+use crate::appicons::is_local;
 
 mod arguments;
 
@@ -22,9 +23,10 @@ const STARTED: [&str; 2] = ["exe", "com"];
 /// The endings of a script that a command line can name.
 const SCRIPTS: [&str; 2] = ["bat", "cmd"];
 
-/// Windows' own programs (and PowerShell's) that run what their arguments say: a script, or
-/// another program. What would happen can't be told from the program's name, so none is started.
-const RUNNERS: [&str; 21] = [
+/// Windows' own programs (and PowerShell's) that do what their arguments say: run a script or
+/// another program, or change Windows. What would happen can't be told from the program's name. In
+/// the Windows folder nothing we don't know is started either ([`Cant::InWindows`]).
+const RUNNERS: [&str; 27] = [
     "bash",
     "cmd",
     "cmstp",
@@ -34,26 +36,43 @@ const RUNNERS: [&str; 21] = [
     "explorer",
     "forfiles",
     "hh",
+    "installutil",
+    "msbuild",
     "msdt",
     "mshta",
     "pcalua",
     "powershell",
     "powershell_ise",
     "pwsh",
+    "reg",
+    "regasm",
+    "regsvcs",
     "regsvr32",
     "runonce",
+    "sc",
     "schtasks",
     "wmic",
     "wscript",
     "wsl",
 ];
 
-/// The one of Windows' own libraries that `rundll32` may carry: it uninstalls programs that came
-/// from a website (ClickOnce). Others start any program they are told, or do what a file says.
+/// Uninstallers that old installers put into the Windows folder itself: InstallShield's, Visual
+/// Basic's, Installer VISE's and Setup Factory's. InstallShield's also come with a language's
+/// number ([`OLD_WITH_A_LANGUAGE`]).
+const OLD: [&str; 7] = [
+    "isuninst", "uninst", "st5unst", "st6unst", "unvise32", "iun506", "iun6002",
+];
+/// `IsUn0407`, `unin0407`: this and four digits of a language's number.
+const OLD_WITH_A_LANGUAGE: [&str; 2] = ["isun", "unin"];
+
+/// The one of Windows' own libraries that `rundll32` may carry, and its one function: it uninstalls
+/// programs that came from a website (ClickOnce). Its others install and open such a program, and
+/// other libraries start any program they are told, or do what a file says.
 const CARRIED: &str = "dfshim.dll";
+const CARRIED_FOR: &str = "ShArpMaintain";
 
 /// Parts of the names of functions that start whatever they are told, wherever the library is.
-const CARRIERS: [&str; 9] = [
+const CARRIERS: [&str; 13] = [
     "shellexec",
     "openas",
     "control_rundll",
@@ -63,6 +82,10 @@ const CARRIERS: [&str; 9] = [
     "routethecall",
     "infsection",
     "launchapplication",
+    "shopenverb",
+    "registerocx",
+    "infobject",
+    "localserver",
 ];
 
 /// What makes an uninstaller remove the program without asking: options of the makers of
@@ -141,8 +164,12 @@ pub enum Cant {
     Misread,
     /// The entry names no program.
     NoProgram,
-    /// It is a script, or a program that runs whatever it is told.
+    /// It is a script, or a library's function that starts whatever it is told.
     Script,
+    /// It is one of Windows' own programs that do whatever they are told, or a copy of one.
+    Tool,
+    /// It is in the Windows folder and isn't known here.
+    InWindows,
     /// The command has characters in it that the question couldn't show.
     Unshown,
     TooLong,
@@ -182,6 +209,15 @@ impl Cant {
             Cant::Script => {
                 "This program is uninstalled by a script. Mister Cleaner starts no scripts: use \
                  Windows' own list of programs."
+            }
+            Cant::Tool => {
+                "This program is uninstalled by one of Windows' own tools, which does whatever it is \
+                 told. Mister Cleaner doesn't start it: uninstall this program from Windows' own \
+                 list of programs."
+            }
+            Cant::InWindows => {
+                "This program's uninstaller is in Windows' own folder, and Mister Cleaner doesn't know \
+                 it, so it isn't started: uninstall this program from Windows' own list of programs."
             }
             Cant::Unshown => {
                 "This program's uninstall command has characters in it that can't be shown, so it \
@@ -265,12 +301,18 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
         Line::Several => return Err(Cant::Several),
         Line::Not(found) => return Err(found.into()),
     };
-    let one_of = |all: &[&str], name: Option<&OsStr>| {
-        name.is_some_and(|n| all.iter().any(|a| n.eq_ignore_ascii_case(a)))
-    };
+    let file = as_it_is(&file, pc)?;
     let (name, ending) = (file.file_stem(), file.extension());
-    if one_of(&SCRIPTS, ending) || one_of(&RUNNERS, name) {
+    if one_of(&SCRIPTS, ending) {
         return Err(Cant::Script);
+    }
+    if one_of(&RUNNERS, name) {
+        return Err(Cant::Tool);
+    }
+    let old = is_old(&file, here.windows);
+    let judged = one_of(&["msiexec", "rundll32"], name) && is_system(&file, here.windows);
+    if carries(&file, here.windows) && !old && !judged {
+        return Err(Cant::InWindows);
     }
     if !one_of(&STARTED, ending) {
         return Err(Cant::NoProgram);
@@ -278,6 +320,9 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
     // With its variables in place: they may have held the option.
     if is_silent(&arguments) {
         return Err(Cant::Silent);
+    }
+    if old {
+        arguments::of_an_old_one(&arguments, pc)?;
     }
     // Windows' installer named in the command: only for a product and nothing more, never for a
     // package's file.
@@ -298,10 +343,15 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
     }
     // What `rundll32` carries is the program here: a library that is on this PC.
     if one_of(&["rundll32"], name) {
-        let library = carried(&file, arguments::library(&arguments)?, here.windows, pc)?;
+        let (library, function) = arguments::library(&arguments)?;
+        let library = carried(&file, library, here.windows, pc)?;
         let low = arguments.to_lowercase();
-        let own = carries(&library, here.windows) && !one_of(&[CARRIED], library.file_name());
-        if own || CARRIERS.iter().any(|c| low.contains(c)) {
+        let good = if one_of(&[CARRIED], library.file_name()) {
+            is_system(&library, here.windows) && function == CARRIED_FOR
+        } else {
+            !carries(&library, here.windows)
+        };
+        if !good || CARRIERS.iter().any(|c| low.contains(c)) {
             return Err(Cant::Script);
         }
     }
@@ -332,7 +382,7 @@ fn carried(file: &Path, library: &str, windows: &Path, pc: &dyn Pc) -> Result<Pa
     }
     match file_to_start(&path, pc) {
         // `rundll32` gets the text, not what a link in it led to when it was judged.
-        Found::File(found) if low(&found) == low(&path) => Ok(found),
+        Found::File(found) if low(&found) == low(&path) => as_it_is(&found, pc),
         Found::File(_) => Err(Cant::Misread),
         other => Err(other.into()),
     }
@@ -463,6 +513,44 @@ fn same(a: &Program, b: &Program) -> bool {
 fn says_it_all(line: &str) -> bool {
     let path = line.trim_start().trim_start_matches('"').as_bytes();
     !line.contains('%') && path.get(1) == Some(&b':') && matches!(path.get(2), Some(b'\\' | b'/'))
+}
+
+fn one_of(all: &[&str], name: Option<&OsStr>) -> bool {
+    name.is_some_and(|n| all.iter().any(|a| n.eq_ignore_ascii_case(a)))
+}
+
+/// The file at `path` by the path it really has: a short name (`POWERS~1.EXE`) says nothing, and a
+/// drive's letter may stand for the Windows folder.
+fn as_it_is(path: &Path, pc: &dyn Pc) -> Result<PathBuf, Cant> {
+    let real = pc.final_path(path).ok_or(Cant::Unread)?;
+    if is_local(&real, pc) {
+        Ok(real)
+    } else {
+        Err(Cant::Elsewhere)
+    }
+}
+
+/// Whether `file` is directly in one of the folders where Windows keeps its own programs and
+/// libraries. In others below the Windows folder any program may write.
+fn is_system(file: &Path, windows: &Path) -> bool {
+    let folder = file.parent().map(low);
+    ["System32", "SysWOW64"]
+        .iter()
+        .any(|name| folder == Some(low(&windows.join(name))))
+}
+
+/// Whether `file` is an old uninstaller in the Windows folder itself. What it does comes from a file
+/// that its arguments name ([`arguments::of_an_old_one`]).
+fn is_old(file: &Path, windows: &Path) -> bool {
+    let name = file.file_stem();
+    let low_name = name.unwrap_or_default().to_string_lossy().to_lowercase();
+    let with_language = |start: &&str| {
+        let number = low_name.strip_prefix(*start);
+        number.is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    file.parent()
+        .is_some_and(|folder| low(folder) == low(windows))
+        && (one_of(&OLD, name) || OLD_WITH_A_LANGUAGE.iter().any(with_language))
 }
 
 /// Whether `file` is one of Windows' own programs: as an uninstaller it only carries something
