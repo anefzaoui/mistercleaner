@@ -3259,8 +3259,11 @@ impl<S: System> Engine<S> {
     /// became of each: gone, or still there. One that can't be read stays unknown, and so does one
     /// that is there less than ten minutes after it was first noted that its outcome isn't known (as
     /// Windows gave no answer, or at the first look after a crash): Windows may still remove it. The
-    /// time of the request itself says nothing, as the computer may have been off since. A restart of the computer proves nothing, as Windows can go on
-    /// after it; while Windows says that it is at work on the app, it stays unknown.
+    /// time of the request itself says nothing, as the computer may have been off since. (A known
+    /// limit: when it goes off right after that first look, its time off counts too; "still there" is
+    /// written down then, and the list of removed apps compares that with Windows.) A restart of the
+    /// computer proves nothing, as Windows can go on after it; while Windows says that it is at work
+    /// on the app, it stays unknown.
     /// One whose way back a crash cut was gone before: it is back when it is there, else its removal
     /// stands.
     ///
