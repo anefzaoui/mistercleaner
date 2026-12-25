@@ -681,7 +681,7 @@ fn empty_state(ui: &Ui, p: Place) {
 /// The bar above the panel (the reference's, measured while it analyzes: 628 x 12 at (330, 76))
 /// and the share done, in bold, right of it. In a wider window the bar grows and the share keeps
 /// its distance from the right edge.
-fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
+pub(super) fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
     let t = theme::get();
     let o = p.origin();
     let (x, y, h) = (330.0, 76.0, 12.0);
@@ -1139,7 +1139,7 @@ pub fn count_text(n: u64) -> String {
     out
 }
 
-fn plural(n: u64, one: &str, many: &str) -> String {
+pub(super) fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{} {}", count_text(n), if n == 1 { one } else { many })
 }
 

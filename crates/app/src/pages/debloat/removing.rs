@@ -249,7 +249,15 @@ impl Removing {
             Command::CheckGroup => (whole(), true),
             Command::UncheckGroup => (whole(), false),
             // Not in this list's menu, and copying is the list's own.
-            Command::Copy | Command::ShowFiles | Command::Undo | Command::DeleteForGood => return,
+            Command::Copy
+            | Command::ShowFiles
+            | Command::Undo
+            | Command::DeleteForGood
+            | Command::CheckAll
+            | Command::CheckKind
+            | Command::UncheckAll
+            | Command::UncheckKind
+            | Command::SaveText => return,
         };
         self.note = None;
         self.tick(&rows, Some(on));

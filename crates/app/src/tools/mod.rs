@@ -39,6 +39,9 @@ pub enum Look {
     Dir,
     /// A link (a junction, a symbolic link), and where it leads as written in it.
     Link(PathBuf),
+    /// A folder another disk of this PC is mounted on: its folders go on from here. While that disk
+    /// isn't plugged in, Windows says that nothing is there.
+    Volume,
 }
 
 /// A registry value's data, as far as the lists need it.
@@ -289,7 +292,7 @@ fn dropped(dir: &Path, name: &std::ffi::OsStr, pc: &dyn Pc) -> Option<String> {
 /// What a path to start whose own name, the last of `at`, Windows takes for another is. No file
 /// with it or without its dots: then it is only the start of a longer path, cut at a blank.
 fn misread(at: &Path, pc: &dyn Pc) -> Found {
-    let none = |l: Look| matches!(l, Look::Nothing | Look::Dir);
+    let none = |l: Look| matches!(l, Look::Nothing | Look::Dir | Look::Volume);
     if none(pc.look(at)) && none(pc.look_whole(at)) {
         Found::Missing
     } else {
@@ -327,9 +330,9 @@ fn walk(path: &Path, pc: &dyn Pc, want: Want) -> Step {
             at.push(part);
         }
         match pc.look(&at) {
-            Look::Dir if !last => {}
-            Look::Dir if folder => return Step::Is(Found::File(at)),
-            Look::Dir => return Step::Is(Found::Folder),
+            Look::Dir | Look::Volume if !last => {}
+            Look::Dir | Look::Volume if folder => return Step::Is(Found::File(at)),
+            Look::Dir | Look::Volume => return Step::Is(Found::Folder),
             Look::File if last && !folder => return Step::Is(Found::File(at)),
             Look::Unknown => return Step::Is(Found::Unread),
             Look::Online if last => return Step::Is(Found::Online),
@@ -469,6 +472,20 @@ mod tests {
         assert_eq!(dir(r"C:\Far"), None);
         assert_eq!(dir(r"\\server\share"), None);
         pc.only_local_paths_were_asked();
+    }
+
+    /// A folder another disk is mounted on is a folder like any other: a path that only starts with
+    /// its name, cut at a blank, names no file to start.
+    #[test]
+    fn a_mounted_disks_folder_is_no_file_to_start() {
+        let pc = FakePc::new()
+            .volume(r"C:\Mounted")
+            .file(r"C:\Mounted\app.exe");
+        let start = |p: &str| file_to_start(Path::new(p), &pc);
+        assert_eq!(start(r"C:\Mounted."), Found::Missing);
+        assert_eq!(start(r"C:\Mounted"), Found::Folder);
+        let app = PathBuf::from(r"C:\Mounted\app.exe");
+        assert_eq!(start(r"C:\Mounted\app.exe"), Found::File(app));
     }
 
     #[test]

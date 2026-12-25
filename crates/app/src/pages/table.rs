@@ -157,7 +157,6 @@ pub struct Table<'a> {
 pub struct State {
     pub list: ListState,
     /// The box beside the titles was clicked in the last frame.
-    #[allow(dead_code, reason = "the Apps page has boxes without this one")]
     pub all_clicked: bool,
     /// How far the columns are scrolled sideways.
     x: f32,
@@ -664,6 +663,11 @@ fn titles(ui: &mut Ui, t: &Table, view: Rect, lanes: &[(f32, f32)], st: &mut Lis
     px_rect(ui, line, c.panel_border);
 }
 
+/// The id of the box beside the titles in the table `table`.
+pub fn all_id(table: Id) -> Id {
+    table.with("all")
+}
+
 /// The box beside the titles, in the first column (its left edge at `x`): whether it was clicked.
 fn all_box(ui: &mut Ui, t: &Table, view: Rect, x: f32, on: bool) -> bool {
     let y = view.top() + ((t.head_h - 1.0 - BOX) / 2.0).floor() + 1.0;
@@ -673,11 +677,15 @@ fn all_box(ui: &mut Ui, t: &Table, view: Rect, x: f32, on: bool) -> bool {
     if !shown.is_positive() {
         return false;
     }
-    let resp = ui.interact(shown, t.id.with("all"), Sense::click());
+    let resp = ui.interact(shown, all_id(t.id), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(accesskit::Role::CheckBox, true, on, "All"));
     let clip = ui.clip_rect();
     ui.set_clip_rect(head.intersect(clip));
     tick_box(ui, r.min, on);
+    // Only for someone using the keys; as the rows' own mark, also while the window isn't active.
+    if ui.memory(|m| m.has_focus(resp.id)) && list::keyboard_in_use(ui.ctx()) {
+        list::focus_mark(ui, r.expand(2.0), theme::get().panel_text);
+    }
     ui.set_clip_rect(clip);
     resp.clicked()
 }

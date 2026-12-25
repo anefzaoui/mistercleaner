@@ -39,6 +39,8 @@ version: a newer one of these comes only from where you got this one.
 What only reads and shows:
 - Custom Clean. Tick items and choose Analyze: it shows for each item how many files and registry
   entries it would remove, and their size. It doesn't name the files.
+- Registry. Tick what to look for and choose Scan for Issues: it lists entries that lead nowhere, says of
+  each why, and can save the list as a text file. Nine of its checks aren't there yet.
 - Tools: Startup. The programs that start with Windows. Its other three tabs are empty.
 - Tools: Uninstall. The installed programs. Its Uninstall button is off.
 - System Info: Summary, Operating System, CPU, RAM, Motherboard, Storage, Network. What is in this PC.
@@ -48,7 +50,6 @@ What only reads and shows:
 
 What isn't built yet: each page says so, and what it will do.
 - Health Check.
-- Registry.
 - Tools: Software Updater, Browser Plugins, Disk Analyzer, Duplicate Finder, System Restore, Drive
   Wiper.
 - Debloat: Windows Components, Privacy, AI Features, Edge and Others, Update Settings, Performance,
