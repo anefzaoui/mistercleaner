@@ -149,6 +149,7 @@ changelog says.
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
     - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
     - ✅ Startup's and Uninstall's lists: each program's own icon
+    - ✅ A Store app's icon can be seen in both looks: the picture made for light places in the light one, else a white glyph (or a black one in the dark look) on the app's own colour, or Mister Cleaner's blue when it names none
     - 📋 System Info's lists and the rest
 
 ## Later
