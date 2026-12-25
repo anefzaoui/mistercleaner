@@ -764,11 +764,37 @@ pub fn manifest_logo(xml: &str) -> Option<String> {
     Some(xml[start..start + end].trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// The ground a packaged app's logo is shown on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    Light,
+    Dark,
+    /// A plate of the tile's colour: only the pictures made for one.
+    Plate,
+}
+
+impl On {
+    /// How well a variant with the qualifiers `q` suits this ground; None when it isn't for it.
+    /// `altform-unplated` is the picture for a dark taskbar (in full colour, or a white glyph),
+    /// `altform-lightunplated` the one for light places; one without either is the tile's.
+    fn suits(self, q: &[&str]) -> Option<u8> {
+        let light = q.contains(&"altform-lightunplated");
+        let unplated = q.contains(&"altform-unplated");
+        match self {
+            On::Light if light => Some(2),
+            On::Dark if light => Some(0),
+            On::Light => Some(u8::from(unplated)),
+            On::Dark => Some(1 + u8::from(unplated)),
+            On::Plate => (!light && !unplated).then_some(0),
+        }
+    }
+}
+
 /// One variant of a packaged app's logo and how well it fits.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Fit {
-    /// Made to show without the tile's coloured plate (full colour), not a plate's glyph.
-    unplated: bool,
+    /// How well it suits the ground it is shown on.
+    suits: u8,
     /// At least the size asked (so only ever reduced).
     big_enough: bool,
     /// The nearer the size asked, the better.
@@ -776,10 +802,10 @@ struct Fit {
 }
 
 /// The file of `logo` (a path relative to the package's folder, as its manifest names it) that
-/// best fits `px` pixels: Windows keeps each logo in qualified variants beside the plain name
-/// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); a full-colour one, the
-/// smallest at least `px` wide, else the largest. High-contrast variants are left out.
-pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
+/// best fits `px` pixels on the ground `on`: Windows keeps each logo in qualified variants beside the plain name
+/// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); of those that suit the
+/// ground best, the smallest at least `px` wide, else the largest. High-contrast variants are left out.
+pub fn package_asset(root: &Root, logo: &str, px: u32, on: On) -> Option<PathBuf> {
     // The plain name needn't exist (only its variants may), so its folder is the one checked.
     let rel = logo.trim().replace('\\', "/");
     let (sub, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
@@ -817,12 +843,15 @@ pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
         {
             continue;
         }
+        let Some(suits) = on.suits(&q) else {
+            continue;
+        };
         let Some((w, h)) = root.dimensions(&e.path()) else {
             continue;
         };
         let size = w.min(h);
         let fit = Fit {
-            unplated: q.contains(&"altform-unplated"),
+            suits,
             big_enough: size >= px,
             nearness: std::cmp::Reverse(size.abs_diff(px)),
         };
