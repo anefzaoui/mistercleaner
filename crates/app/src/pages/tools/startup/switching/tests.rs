@@ -379,12 +379,13 @@ fn undo_says_why_it_isnt_known_what_can_be_undone() {
         p.switching.look(&p.ctx);
         p.until(Switching::idle);
     };
-    // Its journal is damaged. The session before may still be closing it.
+    // Its journal is damaged.
+    own_changes::let_go(p.dir.path());
     let journal = p.dir.path().join("changes").join("journal.jsonl");
-    let whole = patient(|| std::fs::read_to_string(&journal));
+    let whole = std::fs::read_to_string(&journal).unwrap();
     let (first, rest) = whole.split_once('\n').unwrap();
     let damaged = format!("{first}\nnot a line of it\n{rest}");
-    patient(|| std::fs::write(&journal, &damaged));
+    std::fs::write(&journal, &damaged).unwrap();
     opened_again(&mut p);
     let why = p.switching.no_undo().unwrap();
     assert!(why.contains("is damaged"), "{why}");
@@ -394,18 +395,6 @@ fn undo_says_why_it_isnt_known_what_can_be_undone() {
     assert_eq!(p.switching.no_undo(), Some(RAISED));
     p.switching.closed = Some(shut(Closed::Raised));
     assert_eq!(p.switching.no_undo(), Some(RAISED));
-}
-
-/// What `f` gives once it can.
-fn patient<T>(f: impl Fn() -> std::io::Result<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(60);
-    loop {
-        match f() {
-            Ok(t) => return t,
-            Err(e) => assert!(Instant::now() < end, "{e}"),
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 /// What was switched before Mister Cleaner was started again can still be undone.
