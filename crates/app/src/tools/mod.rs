@@ -156,6 +156,10 @@ pub trait Pc: System + startup::exact::Reader {
     fn look(&self, path: &Path) -> Look;
     /// The same of the name to the letter: a dot or a space at its end isn't dropped.
     fn look_whole(&self, path: &Path) -> Look;
+    /// The path Windows gives for the file that `path` opens: with its long names (not `PROGRA~1`),
+    /// and on the drive it is really on (a letter can stand for a folder of another). None when Windows
+    /// doesn't say. Asked only of a file that was found.
+    fn final_path(&self, path: &Path) -> Option<PathBuf>;
     /// A file's bytes, when there are at most `cap`.
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>>;
     /// The company a program file names in its version information.

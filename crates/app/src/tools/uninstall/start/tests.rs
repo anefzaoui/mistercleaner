@@ -276,8 +276,10 @@ fn every_reason_has_its_own_words() {
         Cant::Elsewhere,
         Cant::Online,
         Cant::Misread,
+        Cant::InWindows,
         Cant::NoProgram,
         Cant::Script,
+        Cant::Tool,
         Cant::Unshown,
         Cant::TooLong,
         Cant::Silent,
@@ -338,11 +340,11 @@ fn an_entry_that_changed_or_went_starts_nothing() {
     }
     // The same entry, but its command now finds another file.
     let line = "un.exe /x";
-    let before = entry(pc().file(r"C:\Windows\un.exe"), Hive::Machine, "x", line);
+    let named = |at: &str| pc().file(at).app_path_of("un.exe", at);
+    let before = entry(named(r"C:\One\un.exe"), Hive::Machine, "x", line);
     let shown = listed(&before);
     let was = start(&shown, here(None), &before).unwrap();
-    let after = pc().file(r"C:\Windows\System32\un.exe");
-    let after = entry(after, Hive::Machine, "x", line);
+    let after = entry(named(r"C:\Two\un.exe"), Hive::Machine, "x", line);
     assert_eq!(again(&shown, &was, here(None), &after), Err(Cant::Changed));
 }
 
@@ -365,7 +367,7 @@ fn with_an_administrators_rights_only_what_is_safe_is_started() {
     assert_eq!(raised(&machine(pc(), whole)).as_deref(), Ok(whole));
     let open = || {
         pc().file(r"C:\Open\un.exe")
-            .file(r"C:\Windows\un.exe")
+            .file(r"C:\Windows\IsUninst.exe")
             .app_path_of("app.exe", r"C:\Program Files\Example\un ins.exe")
     };
     for line in [
@@ -376,7 +378,7 @@ fn with_an_administrators_rights_only_what_is_safe_is_started() {
         "app.exe /x",
         // Windows' own programs only carry another.
         r#"C:\Windows\System32\rundll32.exe "C:\Open\x.dll",Go"#,
-        r"C:\Windows\un.exe",
+        r"C:\Windows\IsUninst.exe",
     ] {
         assert_eq!(raised(&machine(open(), line)), Err(Cant::Raised), "{line}");
     }
@@ -478,19 +480,22 @@ fn odd_commands_get_an_answer() {
 /// A script, and a program that runs whatever it is told: neither is started, wherever it is.
 #[test]
 fn no_script_is_started() {
-    for file in [
-        r"C:\Example\remove.bat",
-        r"C:\Example\remove.CMD",
-        r"C:\Windows\System32\cmd.exe",
-        r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.exe",
-        r"C:\Windows\SysWOW64\wscript.exe",
-        r"C:\Windows\System32\mshta.exe",
-        r"C:\Windows\explorer.exe",
-        r"D:\Copied\cmd.exe",
+    for (file, why) in [
+        (r"C:\Example\remove.bat", Cant::Script),
+        (r"C:\Example\remove.CMD", Cant::Script),
+        (r"C:\Windows\remove.cmd", Cant::Script),
+        (r"C:\Windows\System32\cmd.exe", Cant::Tool),
+        (
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.exe",
+            Cant::Tool,
+        ),
+        (r"C:\Windows\SysWOW64\wscript.exe", Cant::Tool),
+        (r"C:\Windows\explorer.exe", Cant::Tool),
+        (r"D:\Copied\cmd.exe", Cant::Tool),
     ] {
         let line = format!("\"{file}\" /c C:\\Example\\remove.bat");
         let pc = entry(pc().file(file), Hive::Machine, "x", &line);
-        assert_eq!(command_of(&pc), Err(Cant::Script), "{file}");
+        assert_eq!(command_of(&pc), Err(why), "{file}");
     }
     // Each of them by its name, wherever it is.
     for name in [
@@ -503,14 +508,20 @@ fn no_script_is_started() {
         "explorer",
         "forfiles",
         "hh",
+        "installutil",
+        "msbuild",
         "msdt",
         "mshta",
         "pcalua",
         "powershell",
         "powershell_ise",
         "pwsh",
+        "reg",
+        "regasm",
+        "regsvcs",
         "regsvr32",
         "runonce",
+        "sc",
         "schtasks",
         "wmic",
         "wscript",
@@ -518,12 +529,12 @@ fn no_script_is_started() {
     ] {
         let file = format!(r"C:\Example\{name}.exe");
         let pc = entry(pc().file(&file), Hive::Machine, "x", &format!("{file} a"));
-        assert_eq!(command_of(&pc), Err(Cant::Script), "{name}");
+        assert_eq!(command_of(&pc), Err(Cant::Tool), "{name}");
     }
     // Without quotes and without its ending too.
     let short = pc().file(r"C:\Windows\System32\cmd.exe");
     let short = entry(short, Hive::Machine, "x", "cmd /c del x");
-    assert_eq!(command_of(&short), Err(Cant::Script));
+    assert_eq!(command_of(&short), Err(Cant::Tool));
     // Its name only has to be another.
     let own = r#""C:\Example\cmdremove.exe" /x"#;
     let pc = entry(
@@ -533,6 +544,159 @@ fn no_script_is_started() {
         own,
     );
     assert_eq!(command_of(&pc).as_deref(), Ok(own));
+}
+
+/// In the Windows folder only what is known starts: a program nobody has thought of is refused, and
+/// told to be uninstalled through Windows' own list.
+#[test]
+fn in_the_windows_folder_only_known_programs_start() {
+    let of = |file: &str, windows: &str| {
+        let line = format!("\"{file}\" /x");
+        let pc = entry(pc().file(file), Hive::Machine, "x", &line);
+        let here = Here {
+            windows: Path::new(windows),
+            raised: None,
+        };
+        start(&listed(&pc), here, &pc).map(|s| s.command() == line)
+    };
+    for known in [
+        r"C:\Windows\IsUninst.exe",
+        r"C:\WINDOWS\ISUN0407.EXE",
+        r"C:\Windows\IsUn040c.exe",
+        r"C:\Windows\unin0409.exe",
+        r"C:\Windows\uninst.exe",
+        r"C:\Windows\st5unst.exe",
+        r"C:\Windows\ST6UNST.EXE",
+        r"C:\Windows\unvise32.exe",
+        r"C:\Windows\iun506.exe",
+        r"C:\Windows\iun6002.exe",
+    ] {
+        assert_eq!(of(known, WINDOWS), Ok(true), "{known}");
+    }
+    for other in [
+        r"C:\Windows\System32\bitsadmin.exe",
+        // Uninstallers too, of makers we don't know.
+        r"C:\Windows\UNWISE.EXE",
+        r"C:\Windows\System32\nobody-knows.exe",
+        r"C:\Windows\un.exe",
+        r"C:\Windows\isun04.exe",
+        r"C:\Windows\isun04zz.exe",
+        // An old uninstaller's name, in a folder that programs of the account may write to.
+        r"C:\Windows\Temp\IsUninst.exe",
+        r"C:\Windows\Tasks\isun0407.exe",
+        // The same for the names of Windows' own two.
+        r"C:\Windows\Temp\rundll32.exe",
+        r"C:\Windows\Temp\msiexec.exe",
+        r"C:\Windows\rundll32.exe",
+        r"C:\Windows\System32\Tasks\rundll32.exe",
+    ] {
+        assert_eq!(of(other, WINDOWS), Err(Cant::InWindows), "{other}");
+    }
+    // A folder whose name only begins so isn't Windows', and Windows may be somewhere else.
+    assert_eq!(of(r"C:\Windows Tools\un.exe", WINDOWS), Ok(true));
+    assert_eq!(of(r"D:\WinNT\un.exe", r"D:\WinNT"), Err(Cant::InWindows));
+    // Those that do what they are told are said to.
+    for tool in [
+        r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe",
+        r"C:\Windows\System32\reg.exe",
+    ] {
+        assert_eq!(of(tool, WINDOWS), Err(Cant::Tool), "{tool}");
+    }
+    for why in [Cant::Tool, Cant::InWindows] {
+        assert!(why.why().contains("from Windows' own list"));
+    }
+}
+
+/// A drive keeps a short name beside a long one, and both open the file: the long one is looked at,
+/// shown and started. One that stands for nothing we can find out starts nothing.
+#[test]
+fn a_short_name_goes_by_the_long_one() {
+    let of = |pc: FakePc, line: &str| command_of(&entry(pc, Hive::Machine, "x", line));
+    let shell = r"C:\Windows\System32\WindowsPowerShell\v1.0";
+    for (short, long) in [
+        (
+            format!(r"{shell}\POWERS~1.EXE"),
+            format!(r"{shell}\powershell.exe"),
+        ),
+        (
+            r"C:\Copied\POWERS~1.EXE".into(),
+            r"C:\Copied\powershell.exe".into(),
+        ),
+        (
+            r"C:\Copied\INSTAL~1.EXE".into(),
+            r"C:\Copied\InstallUtil.exe".into(),
+        ),
+        (
+            r"D:\WINDOW~1\un.exe".into(),
+            r"D:\Windows Old\cmd.exe".into(),
+        ),
+    ] {
+        let pc = pc().short_name(&short, &long);
+        assert_eq!(
+            of(pc, &format!("{short} -File x")),
+            Err(Cant::Tool),
+            "{short}"
+        );
+    }
+    // The usual one: a whole path in short names.
+    let short = r"C:\PROGRA~1\Example\UNINS~1.EXE";
+    let known = || pc().short_name(short, r"C:\Program Files\Example\un ins.exe");
+    assert_eq!(
+        of(known(), &format!("{short} /x _?=C:\\a b")).as_deref(),
+        Ok(WHOLE)
+    );
+    // Nothing says what these stand for.
+    for unknown in [
+        r"C:\Example\UNINST~1.EXE",
+        r"C:\EXAMPL~2\un.exe",
+        r"C:\Example\A~B~10.exe",
+    ] {
+        let line = format!("{unknown} /x");
+        assert_eq!(
+            of(pc().file(unknown), &line),
+            Err(Cant::Unread),
+            "{unknown}"
+        );
+    }
+    let inside = r"C:\Windows\System32\UNKNOW~1.EXE";
+    assert_eq!(of(pc().file(inside), inside), Err(Cant::Unread));
+    // A long name that only looks like one.
+    let own = r#""C:\Example\tool~1 of ours.exe" /x"#;
+    let real = r"C:\Example\tool~1 of ours.exe";
+    assert_eq!(of(pc().short_name(real, real), own).as_deref(), Ok(own));
+    // A drive's letter that stands for the Windows folder, or for another computer's.
+    let tool = r"C:\Windows\System32\certutil.exe";
+    let by_letter = pc().short_name(r"S:\System32\certutil.exe", tool);
+    let line = r"S:\System32\certutil.exe -x";
+    assert_eq!(of(by_letter, line), Err(Cant::InWindows));
+    let far = pc().short_name(r"S:\un.exe", r"\\server\share\un.exe");
+    assert_eq!(of(far, r"S:\un.exe"), Err(Cant::Elsewhere));
+    // Not every `~` is one.
+    let own = r#""C:\Example~\un~a.exe" /x"#;
+    assert_eq!(
+        of(pc().file(r"C:\Example~\un~a.exe"), own).as_deref(),
+        Ok(own)
+    );
+}
+
+/// The same for the library `rundll32` carries.
+#[test]
+fn a_short_name_of_a_library_goes_by_the_long_one() {
+    let of = |pc: FakePc, library: &str| {
+        let line = format!("rundll32.exe {library},Remove");
+        command_of(&entry(pc, Hive::Machine, "x", &line))
+    };
+    let short = r"C:\PROGRA~1\Example\HELPER~1.DLL";
+    let known = pc().short_name(short, r"C:\Program Files\Example\helper one.dll");
+    assert!(of(known, short).is_ok());
+    assert_eq!(of(pc().file(short), short), Err(Cant::Unread));
+    let by_letter = pc().short_name(
+        r"S:\System32\shell32.dll",
+        r"C:\Windows\System32\shell32.dll",
+    );
+    assert_eq!(of(by_letter, r"S:\System32\shell32.dll"), Err(Cant::Script));
+    let own = pc().short_name(r"D:\OLDWIN~1\x.dll", r"C:\Windows\System32\shell32.dll");
+    assert_eq!(of(own, r"D:\OLDWIN~1\x.dll"), Err(Cant::Script));
 }
 
 /// `rundll32` would load its library from anywhere: only one that is on this PC.
@@ -589,6 +753,106 @@ fn a_library_that_starts_anything_isnt_carried() {
         );
     }
     assert!(of("rundll32.exe dfshim.dll,ShArpMaintain Example.application").is_ok());
+}
+
+/// `dfshim.dll` uninstalls by one function; its others install and open a program from an address. And
+/// what Windows' libraries start anything with does so in a copy too.
+#[test]
+fn a_carried_library_is_known_by_its_function() {
+    let pc = || {
+        pc().file(r"C:\Windows\System32\dfshim.dll")
+            .file(r"C:\Windows\SysWOW64\dfshim.dll")
+            .file(r"C:\Windows\SysWOW64\rundll32.exe")
+            .file(r"C:\Windows\Temp\dfshim.dll")
+            .file(r"C:\Example\dfshim.dll")
+            .file(r"C:\Example\copy.dll")
+    };
+    let of = |line: &str| command_of(&entry(pc(), Hive::Machine, "x", line));
+    for good in [
+        "rundll32.exe dfshim.dll,ShArpMaintain a.application, Culture=neutral",
+        r"C:\Windows\SysWOW64\rundll32.exe dfshim.dll,ShArpMaintain a",
+        r"rundll32.exe C:\Windows\SysWOW64\dfshim.dll,ShArpMaintain a",
+    ] {
+        assert!(of(good).is_ok(), "{good}: {:?}", of(good));
+    }
+    for arguments in [
+        "dfshim.dll,ShOpenVerbApplication https://example.com/a.application",
+        r"dfshim.dll,ShOpenVerbShortcut C:\Example\a.appref-ms",
+        r"dfshim.dll,ShOpenVerbExtension C:\Example\a.application",
+        "dfshim.dll,AnyOther a",
+        // To the letter.
+        "dfshim.dll,sharpmaintain a",
+        "dfshim.dll,ShArpMaintainW a",
+        "dfshim.dll,ShArpMaintain,ShOpenVerbApplication a",
+        // Not Windows' own, whatever it does.
+        r"C:\Windows\Temp\dfshim.dll,ShArpMaintain a",
+        r"C:\Example\dfshim.dll,ShOpenVerbApplication https://example.com/a.application",
+        r"C:\Example\copy.dll,ShOpenVerbShortcut a",
+        r"C:\Example\copy.dll,RegisterOCX C:\Example\any.exe",
+        r"C:\Example\copy.dll,SetupInfObjectInstallAction x 128 C:\Example\any.inf",
+        r"C:\Example\copy.dll,SHCreateLocalServerRunDll {0A1B2C3D-1111-2222-3333-444455556666}",
+    ] {
+        let line = format!("rundll32.exe {arguments}");
+        assert_eq!(of(&line), Err(Cant::Script), "{arguments}");
+    }
+}
+
+/// A 32-bit program finds Windows' own folder by another name: it is the same folder.
+#[test]
+fn windows_own_folder_by_its_other_name() {
+    let line = r"C:\Windows\Sysnative\rundll32.exe C:\Example\a.dll,Remove";
+    let pc = pc()
+        .short_name(
+            r"C:\Windows\Sysnative\rundll32.exe",
+            r"C:\Windows\System32\rundll32.exe",
+        )
+        .file(r"C:\Example\a.dll");
+    let want = r#""C:\Windows\System32\rundll32.exe" C:\Example\a.dll,Remove"#;
+    let got = command_of(&entry(pc, Hive::Machine, "x", line));
+    assert_eq!(got.as_deref(), Ok(want));
+}
+
+/// The old uninstallers in the Windows folder follow a file they are told, and InstallShield's loads a
+/// library too: both are on this PC. Their own options for not asking are other letters.
+#[test]
+fn what_an_old_uninstaller_is_told_is_judged() {
+    let pc = || {
+        ["IsUninst", "st6unst", "unvise32"]
+            .iter()
+            .fold(pc(), |pc, n| pc.file(&format!(r"C:\Windows\{n}.exe")))
+            .file(r"C:\Example\any.exe")
+    };
+    let of = |line: &str| command_of(&entry(pc(), Hive::Machine, "x", line));
+    for good in [
+        r#"C:\Windows\IsUninst.exe -f"C:\Program Files\Example\Uninst.isu""#,
+        r#"C:\Windows\IsUninst.exe -fC:\Example\a.isu -c"C:\Program Files\Example\help.dll""#,
+        r#"C:\Windows\IsUninst.exe -f C:\Example\a.isu -c "C:\Program Files\Example\help.dll""#,
+        r#"C:\Windows\st6unst.exe -n "C:\Program Files\Example\ST6UNST.LOG""#,
+        // As it often stands there, without quotes.
+        r"C:\Windows\unvise32.exe C:\Program Files\Example\uninstal.log",
+    ] {
+        assert!(of(good).is_ok(), "{good}: {:?}", of(good));
+    }
+    for (arguments, why) in [
+        (r"-fN:\a.isu", Cant::Elsewhere),
+        (r"-f\\192.0.2.1\share\a.isu", Cant::Elsewhere),
+        (r"-f//192.0.2.1/share/a.isu", Cant::Elsewhere),
+        (r"-fC:\a.isu -cN:\a.dll", Cant::Elsewhere),
+        (r"-fC:\a.isu -c\\192.0.2.1\share\a.dll", Cant::Elsewhere),
+        (r"-fC:\a.isu -cC:\Example\gone.dll", Cant::Missing),
+        // Looked for in several folders, or no library.
+        (r"-fC:\a.isu -chelp.dll", Cant::NoProgram),
+        (r"-fC:\a.isu -c help.dll", Cant::NoProgram),
+        (r"-fC:\a.isu -c", Cant::NoProgram),
+        (r"-fC:\a.isu /CC:\Example\any.exe", Cant::NoProgram),
+        (r#"-f"C:\a.isu"#, Cant::NoProgram),
+        (r"-y -fC:\a.isu", Cant::Silent),
+        (r"-A -fC:\a.isu", Cant::Silent),
+        (r"-ya -fC:\a.isu", Cant::Silent),
+    ] {
+        let line = format!(r"C:\Windows\IsUninst.exe {arguments}");
+        assert_eq!(of(&line), Err(why), "{arguments}");
+    }
 }
 
 /// The library that is judged is the one `rundll32` loads: a full path with its ending, or

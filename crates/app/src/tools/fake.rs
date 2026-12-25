@@ -21,6 +21,8 @@ pub struct FakePc {
     refused: Vec<(Hive, String)>,
     unopened: Vec<(Hive, String)>,
     app_paths: BTreeMap<String, String>,
+    /// Whole paths with a short name in them, and what they stand for.
+    long: BTreeMap<String, PathBuf>,
     network: Vec<char>,
     variables: BTreeMap<String, String>,
     pub seven: bool,
@@ -109,6 +111,13 @@ impl FakePc {
 
     pub fn link(self, p: &str, to: &str) -> FakePc {
         self.put(p, Look::Link(to.into()))
+    }
+
+    /// The file `long`, which `short` opens too: by a short name, or by another drive's letter.
+    pub fn short_name(self, short: &str, long: &str) -> FakePc {
+        let mut pc = self.file(long).file(short);
+        pc.long.insert(low(Path::new(short)), long.into());
+        pc
     }
 
     /// A program file that names its company.
@@ -365,6 +374,18 @@ impl Pc for FakePc {
     fn look_whole(&self, path: &Path) -> Look {
         self.note(path);
         self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
+    }
+    fn final_path(&self, path: &Path) -> Option<PathBuf> {
+        let short = |name: &str| {
+            let mut after = name.split('~').skip(1);
+            after.any(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        match self.long.get(&low(path)) {
+            Some(real) => Some(real.clone()),
+            // A test that means a long name like this says so.
+            None if low(path).split('\\').any(short) => None,
+            None => Some(path.to_path_buf()),
+        }
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());
