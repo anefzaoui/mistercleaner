@@ -89,6 +89,9 @@ mod tests {
             ),
         ] {
             assert_eq!(unquoted(raw), want);
+            // Today's Rust quotes nothing by itself: this shows that a caught panic goes through it.
+            let ended = catch(|| panic!("{raw}")).unwrap_err();
+            assert_eq!(text(&*ended), want);
         }
         for other in ["index out of bounds: the len is 3", "no `icon` in the list"] {
             assert_eq!(unquoted(other), other);

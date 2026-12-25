@@ -153,7 +153,8 @@ pub struct Offer {
     pub more: usize,
     /// The report is longer than an issue takes ([`PASTES_WHOLE`]).
     pub long: bool,
-    /// A memory dump is beside the report: the window says not to give it away.
+    /// A memory dump is in the reports' folder, this report's or an older one's: the window leads to
+    /// that folder, and says not to give it away.
     pub dump: bool,
     /// The report was copied (the button says so).
     pub copied: bool,
@@ -208,7 +209,7 @@ impl Offer {
     pub fn new(report: Report, more: usize) -> Offer {
         Offer {
             long: report.text.chars().count() > PASTES_WHOLE,
-            dump: report.path.with_extension("dmp").is_file(),
+            dump: report.path.parent().is_some_and(has_dump),
             report,
             more,
             copied: false,
@@ -383,18 +384,26 @@ const HEADING: Style = Style {
     underline: false,
 };
 
+/// Does `folder` hold a memory dump?
+fn has_dump(folder: &std::path::Path) -> bool {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files
+        .map(|f| f.path())
+        .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dmp")))
+}
+
 /// What the window says above the report.
 const SAID: [&str; 4] = [
     "A report of what went wrong was saved on this computer. Nothing has been sent.",
     "To help fix it, click Copy report, then Report on GitHub, and paste it into the form that opens.",
     "The form opens empty. What you put there goes to GitHub, and is public once you submit it.",
-    "The report names your Windows, processor, this program's folder, and programs that load into it.",
+    "The report names your Windows, processor, this program's folder and what loads into it, and has the log's last lines.",
 ];
 
-/// What it says when a memory dump is beside the report. Explorer may hide both files' endings, so
+/// What it says when a memory dump is in the report's folder. Explorer may hide both files' endings, so
 /// it doesn't tell the two apart: nothing from the folder has to be attached.
 const DUMP: &str =
-    "Don't attach files from the report's folder: the .dmp file there can hold private data.";
+    "Don't attach files from the report's folder: a .dmp file there can hold private data.";
 
 /// Draw the report window over `full` (the main window's client area), the main window dimmed
 /// and out of reach behind it. What the person asked for, if anything, comes back for the app to
@@ -678,11 +687,11 @@ mod tests {
         text::take_drawn().into_iter().map(|d| d.text).collect()
     }
 
-    /// The window warns of the memory dump exactly when there is one, says before anything is opened
+    /// The window warns of a memory dump exactly when there is one, says before anything is opened
     /// that the issue is public, and each line fits.
     #[cfg(windows)]
     #[test]
-    fn the_window_warns_of_the_dump_beside_the_report() {
+    fn the_window_warns_of_a_dump_in_the_reports_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let made = |lines| {
             let r = report("2026-12-17_09-41-07-crash.txt", lines);
@@ -696,7 +705,12 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("is public once you submit it"))
         );
-        std::fs::write(tmp.path().join("2026-12-17_09-41-07-crash.dmp"), b"MDMP").unwrap();
+        // The whole sentence: the log's lines stand in the middle of a report, not at its end.
+        let names = "The report names your Windows, processor, this program's folder and what loads into \
+                     it, and has the log's last lines.";
+        assert!(without.iter().any(|l| l == names), "{without:?}");
+        // An older report's: the window leads to its folder too.
+        std::fs::write(tmp.path().join("2026-12-02_18-20-00-crash.dmp"), b"MDMP").unwrap();
         let with = drawn(&mut made(3));
         assert!(with.iter().any(|l| l == DUMP), "{with:?}");
         assert!(!with.iter().any(|l| l.contains("too long")), "{with:?}");

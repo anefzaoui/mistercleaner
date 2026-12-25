@@ -4,7 +4,8 @@ Thank you for trying it. This is an early version, made for testing. It is not f
 not a release: parts are missing, and there will be faults.
 
 START IT
-1. Close an older Mister Cleaner first. While one is open, starting this one only shows the older one.
+1. Close an older Mister Cleaner first. While one is open, starting this one only shows the older one
+   (unless just one of the two runs as administrator: then both are open).
 2. Right-click the zip and choose Extract All. Don't start the program from inside the zip.
 3. Open the new folder and start mistercleaner.exe. Nothing is installed. The version you are using is
    at the bottom of the window.
@@ -79,10 +80,11 @@ REPORT A PROBLEM
 After a crash, the next start offers a crash report. Mister Cleaner sends nothing by itself. (Windows
 has its own error reports, which follow your PC's settings.) To help us:
 1. Read the report. The name of your account's folder is hidden. It does name your Windows, your
-   processor, the folder the program is in and the programs that load parts of themselves into it.
+   processor, the folder the program is in and the programs that load parts of themselves into it,
+   and it has the last lines of the log in it, under "What Mister Cleaner was doing".
 2. Click Copy report, then "Report on GitHub", which opens an empty form in your browser.
 3. Paste the report there and take out what you don't want to show. It is public once you submit it.
-Don't attach files from the report's folder: the .dmp file there can hold private data.
+Don't attach files from the report's folder: a .dmp file there can hold private data.
 If the program doesn't start at all, a report may be in the first of these, and its log is the second:
 %USERPROFILE%\AppData\Roaming\MisterCleaner\crashes
 %USERPROFILE%\AppData\Roaming\MisterCleaner\logs\mcl.log
@@ -92,7 +94,7 @@ page is public: look at a picture for names, folders, serial numbers and address
 
 REMOVE IT
 Close it, wait a few seconds, and delete its folder. Then delete these, where they exist. They hold its
-settings, log and crash reports, which it never deletes by itself:
+settings, its log (with up to three older ones) and its crash reports, which it never deletes by itself:
 %USERPROFILE%\AppData\Roaming\MisterCleaner
 %USERPROFILE%\AppData\Local\MisterCleaner
 %TEMP%\MisterCleaner-<16 letters and digits>   (there can be several, or none)
