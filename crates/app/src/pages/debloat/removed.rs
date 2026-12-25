@@ -2,6 +2,7 @@
 //! the journal, each with whether it can be put back.
 
 use mcl_changes::Back;
+use mcl_debloat::apps::left_store;
 
 use super::words;
 use super::work::{At, Fate, Past, PastState, Stay};
@@ -81,7 +82,10 @@ impl Entry {
     pub fn sentence(&self) -> String {
         let name = &self.name;
         let gone = |start: &str| {
-            let back = self.back.map(words::comes_back).unwrap_or_default();
+            let (package, by) = self.family.rsplit_once('_').unwrap_or_default();
+            let left = left_store(package, by);
+            let back = self.back.map(|b| words::came_back(b, left));
+            let back = back.unwrap_or_default();
             format!("{name} {start}. {back}").trim_end().to_owned()
         };
         match &self.what {
@@ -133,12 +137,17 @@ impl Entry {
     /// one (the journal is a file any program of the account can write).
     pub fn store_page(&self) -> Option<String> {
         let gone = self.gone() || self.what == What::Unwritten;
-        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-        let family = &self.family;
-        let named = !family.is_empty() && family.len() <= 100 && family.chars().all(plain);
-        (gone && named && self.back == Some(Back::Store))
-            .then(|| format!("ms-windows-store://pdp/?PFN={family}"))
+        (gone && self.back == Some(Back::Store))
+            .then(|| store_page(&self.family))
+            .flatten()
     }
+}
+
+/// The page of the app family `family` in the Microsoft Store; none for what isn't a family's name.
+pub fn store_page(family: &str) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let named = !family.is_empty() && family.len() <= 100 && family.chars().all(plain);
+    named.then(|| format!("ms-windows-store://pdp/?PFN={family}"))
 }
 
 /// The numbers of the headings.

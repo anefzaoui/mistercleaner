@@ -160,6 +160,7 @@ impl Removing {
             "Power Automate",
             "HEIF Image Extensions",
         ];
+        const LEFT: [&str; 3] = ["Calculator", "OneNote for Windows 10", "Paint 3D"];
         if step == "cut" {
             return;
         }
@@ -168,13 +169,17 @@ impl Removing {
         }
         match (self.played, step) {
             (0, _) => {
-                let ticked = apps.iter().filter(|a| TICKED.contains(&a.name()));
+                let names = match step {
+                    "left" => &LEFT[..],
+                    _ => &TICKED[..],
+                };
+                let ticked = apps.iter().filter(|a| names.contains(&a.name()));
                 let ticked = ticked.map(|a| a.package.full_name.clone());
                 self.ticked = ticked.collect();
             }
             (_, "ticked") => return,
             (1, _) => self.ask(ctx, apps),
-            (_, "question") => return,
+            (_, "question" | "left") => return,
             (2, _) => {
                 let Some(q) = self.question.take() else {
                     return;
@@ -381,6 +386,7 @@ impl Removing {
         let Some(q) = &mut self.question else { return };
         match question::show(ui, q) {
             None => return,
+            Some(Answer::Look(page)) => return (self.open)(&page),
             Some(Answer::Cancel) => {}
             Some(Answer::Remove(agreed)) => self.remove(ui.ctx(), agreed),
         }
@@ -521,7 +527,7 @@ impl Removing {
             r,
             &mut right,
             "store",
-            "Open in the Store",
+            words::OPEN_STORE,
             false,
             page.is_some(),
         ) && let Some(page) = page

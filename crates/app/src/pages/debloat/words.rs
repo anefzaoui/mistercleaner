@@ -3,7 +3,7 @@
 //! files.
 
 use mcl_changes::Back;
-use mcl_debloat::apps::{App, Kept, Work};
+use mcl_debloat::apps::{App, Kept, LeftStore, Work};
 
 use super::apps_text;
 use super::work::{Asked, Closed, Failure, NotBack, Past, PastState, Stay};
@@ -49,15 +49,18 @@ pub fn ticked(apps: usize, bytes: u64, all_measured: bool, hidden: usize) -> Str
 /// Said when several were ticked at once and some of them weren't.
 pub fn not_ticked(n: usize) -> String {
     match n {
-        1 => "1 app wasn't ticked: it isn't in the Microsoft Store, so it may not come back. \
-              Tick it by itself if you want it gone."
+        1 => "1 app wasn't ticked: it may not come back, as this copy isn't from the Microsoft Store \
+              or the Store no longer has it. Tick it by itself if you want it gone."
             .to_owned(),
         n => format!(
-            "{n} apps weren't ticked: they aren't in the Microsoft Store, so they may not come \
-             back. Tick each by itself if you want it gone."
+            "{n} apps weren't ticked: they may not come back, as these copies aren't from the \
+             Microsoft Store or the Store no longer has them. Tick each by itself if you want it gone."
         ),
     }
 }
+
+/// The way to an app's page in the Microsoft Store: a link in the question, a button of the results.
+pub const OPEN_STORE: &str = "Open in the Store";
 
 /// The button of the page.
 pub const REMOVE: &str = "Remove...";
@@ -131,22 +134,41 @@ pub fn loses(app: &App) -> String {
     }
 }
 
-/// How one app comes back, for the question.
-pub fn comes_back(back: Back) -> &'static str {
+/// How one app comes back, for the question. `left`: how it is known that the Store doesn't have it any
+/// more.
+pub fn comes_back(back: Back, left: Option<LeftStore>) -> String {
     match back {
-        Back::Here => {
-            "Windows keeps its files, so Mister Cleaner can try to put it back, without your data. \
-             Windows may refuse: then look for it in the Microsoft Store, if the Store still offers it."
+        Back::Store => format!("{STORE_MAY}; look there before you remove it. {CAN_TRY}"),
+        _ => came_back(back, left),
+    }
+}
+
+const STORE_MAY: &str = "The Microsoft Store may still have it";
+const CAN_TRY: &str = "Mister Cleaner can try to put it back itself, but Windows may refuse: often it has \
+                       kept no files of it.";
+
+/// The same of an app that is gone.
+pub fn came_back(back: Back, left: Option<LeftStore>) -> String {
+    let never = |why: &str| {
+        format!(
+            "Count on it being gone for good: {why}, and Mister Cleaner knows no other way back."
+        )
+    };
+    match (back, left) {
+        (Back::Here, _) => "Windows keeps its files, so Mister Cleaner can try to put it back, without \
+                            your data. Windows may refuse: then look for it in the Microsoft Store, \
+                            which may still have it."
+            .to_owned(),
+        (Back::Store, _) => format!("{STORE_MAY}. {CAN_TRY}"),
+        (Back::Nowhere, Some(LeftStore::Told)) => {
+            never("Microsoft says that the Microsoft Store no longer has it")
         }
-        Back::Store => {
-            "Count on installing it again from the Microsoft Store, if the Store still offers it. \
-             Mister Cleaner can try to put it back itself, but Windows may refuse: often it has \
-             kept no files of it."
+        (Back::Nowhere, Some(LeftStore::Seen)) => {
+            never("it wasn't in the Microsoft Store any more when we last looked")
         }
-        Back::Nowhere => {
-            "Mister Cleaner knows no way to get it back: it isn't from the Microsoft Store, or the \
-             Store no longer has it. You would need its installer."
-        }
+        (Back::Nowhere, None) => "Mister Cleaner knows no way to get it back: this copy didn't come from \
+                                  the Microsoft Store. You would need its installer."
+            .to_owned(),
     }
 }
 
@@ -322,14 +344,16 @@ mod tests {
     /// Whether Windows kept an app's files isn't known before the click: nothing is promised.
     #[test]
     fn an_app_from_the_store_is_promised_no_more_than_the_store() {
-        let said = comes_back(Back::Store);
-        assert!(said.starts_with("Count on installing it again from the Microsoft Store"));
+        let said = comes_back(Back::Store, None);
+        assert!(said.starts_with("The Microsoft Store may still have it; look there before"));
+        // Of one that is gone already there is nothing to look up before.
+        let gone = came_back(Back::Store, None);
         assert!(
-            said.contains("if the Store still offers it") && said.contains("Windows may refuse")
+            gone.starts_with("The Microsoft Store may still have it. ") && !gone.contains("before")
         );
         // Nor is one Windows says it keeps.
         for back in [Back::Here, Back::Store] {
-            let said = comes_back(back);
+            let said = comes_back(back, None);
             assert!(said.contains("Windows may refuse") && said.contains("Microsoft Store"));
             assert!(!said.contains("can put it back"));
         }
@@ -427,10 +451,20 @@ mod tests {
 
     #[test]
     fn a_try_is_said_as_one() {
-        assert!(comes_back(Back::Store).contains("can try"));
-        assert!(comes_back(Back::Store).contains("if the Store still offers it"));
-        assert!(!comes_back(Back::Nowhere).contains("can put it back"));
-        assert!(!comes_back(Back::Nowhere).contains("can try"));
+        assert!(comes_back(Back::Store, None).contains("can try"));
+        for left in [None, Some(LeftStore::Told), Some(LeftStore::Seen)] {
+            let said = comes_back(Back::Nowhere, left);
+            assert!(
+                !said.contains("can try") && !said.contains("may still have it"),
+                "{said}"
+            );
+            // Nobody gives out an installer of what only the Store had.
+            assert_eq!(said.contains("installer"), left.is_none(), "{said}");
+        }
+        let seen = comes_back(Back::Nowhere, Some(LeftStore::Seen));
+        assert!(seen.contains("wasn't in the Microsoft Store any more when we last looked"));
+        let told = comes_back(Back::Nowhere, Some(LeftStore::Told));
+        assert!(told.contains("Microsoft says"));
     }
 
     #[test]

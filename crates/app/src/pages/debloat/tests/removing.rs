@@ -36,7 +36,7 @@ impl Remover for By {
     fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
         self.0.lock().unwrap().asked.push(names_of(apps.iter()));
         let goes = |a: &App| match a.name() {
-            "Lamp" => Ok(Back::Nowhere),
+            "Lamp" | "Binder" => Ok(Back::Nowhere),
             "Weather" => Err(Stay::Updated),
             _ => Ok(Back::Store),
         };
@@ -379,8 +379,8 @@ fn the_question_names_each_app_what_is_lost_and_the_way_back() {
     at("As far as is known, only its settings are lost.");
     at("It isn't known what this app keeps.");
     at("other accounts of this PC keep them");
-    at("if the Store still offers it");
-    at("knows no way to get it back");
+    at("The Microsoft Store may still have it; look there before you remove it.");
+    at("this copy didn't come from the Microsoft Store");
     at("It was updated meanwhile, so it stays.");
 }
 
@@ -398,6 +398,31 @@ fn a_loss_that_cant_be_made_good_needs_its_own_yes() {
     p.press("Remove 2 apps");
     p.until("removed", |p| p.says("Back to the apps"));
     assert_eq!(log.lock().unwrap().removed, [["Calculator", "Notes"]]);
+}
+
+/// An app the Store no longer has goes with a yes of its own alone, also when nothing in it is lost.
+/// Of any other one the Store's page is a press away, and the question stays.
+#[test]
+fn the_store_is_looked_at_before_the_yes() {
+    let (mut p, log) = page(None, || {
+        let mut all = packages();
+        all.push(package("Microsoft.NetworkSpeedTest", "Binder"));
+        Ok(all.into())
+    });
+    p.ask(&["Paint", "Binder", "Lamp"]);
+    assert!(p.says("it wasn't in the Microsoft Store any more when we last looked"));
+    let own = "Remove it, although it can't be put back";
+    assert_eq!(p.node(own).toggled, Some(false));
+    let links: Vec<_> = p.nodes.iter().map(|n| n.name.as_str()).collect();
+    let links = links.iter().filter(|n| n.starts_with(words::OPEN_STORE));
+    assert_eq!(links.collect::<Vec<_>>(), [&"Open in the Store: Paint"]);
+    p.press("Open in the Store: Paint");
+    let page = "ms-windows-store://pdp/?PFN=Microsoft.Paint_8wekyb3d8bbwe";
+    assert!(OPENED.lock().unwrap().iter().any(|s| s == page));
+    assert!(log.lock().unwrap().removed.is_empty());
+    p.press("Remove 1 app");
+    p.until("tried", |p| p.says("Back to the apps"));
+    assert_eq!(log.lock().unwrap().removed, [["Paint"]]);
 }
 
 #[test]

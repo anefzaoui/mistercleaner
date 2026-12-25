@@ -66,9 +66,12 @@ there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
   person may lose with it, and whether it can come back. An app has its own box there, not ticked,
   when it may hold work that is nowhere else (a game's progress too), when nobody has looked up what
   it holds, when files may no longer open without it (codecs), or when no way back is known: without that box the app stays.
-- An app Microsoft took out of the Store (Paint 3D, 3D Viewer, Maps and others: `LEFT_THE_STORE` in
-  `crates/debloat/src/apps.rs`, with Microsoft's pages) has no known way back, unless Windows says it
-  keeps its files.
+- An app the Store no longer has (`LEFT_THE_STORE` in `crates/debloat/src/apps.rs`) has no known way
+  back, also when Windows keeps its files: that they bring it back isn't shown yet. For some (Paint 3D,
+  3D Viewer, Maps and others) Microsoft says so; the others (OneNote for Windows 10, Whiteboard, Skype,
+  Cortana and others) weren't offered there when we looked, on 25 December 2026 (US).
+- That list goes stale. Of every other app from the Store the question says that the Store may still
+  have it, with a link to its page there to look first; the question stays open meanwhile.
 - What apps hold is a table (`WORK` in `crates/debloat/src/apps.rs`): only in the app, in an account
   the app needs, in files that stay, or settings only. Where sources differ, it counts as only in the
   app. Of an app that isn't in it the question says that it isn't known.

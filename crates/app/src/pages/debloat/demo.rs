@@ -6,7 +6,7 @@
 //! `error`, `reading`. `MCL_APPS_STATE` is a step of removing them, all made up, nothing is
 //! removed: `closed`, `raised` and `nothere` (why it is off), `ticked`, `question`, `removing`,
 //! `removed`, `busy` (the removal couldn't start), `notback` (one couldn't be put back),
-//! `cut` (an earlier removal was cut). Without it
+//! `cut` (an earlier removal was cut), `left` (the question about apps that left the Store). Without it
 //! every step can be gone through by hand. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
 //! an icon for each made-up app (`Paper Boat.ico`).
 
@@ -58,7 +58,7 @@ pub fn source() -> Option<Source> {
     Some(Source {
         list,
         // One has no size, as an app whose folder can't be read.
-        size: |p, _| match APPS.iter().find(|a| a.0 == p.name) {
+        size: |p, _| match APPS.iter().chain(&LEFT).find(|a| a.0 == p.name) {
             Some(&(EDGE, .., n)) => Size::Entry(n),
             Some(&(.., n)) if n > 0 => Size::Bytes(n),
             _ => Size::Unknown,
@@ -107,6 +107,13 @@ const APPS: [(&str, &str, &str, &str, u64); 18] = [
     ("MadeUp.NightLamp", "Night Lamp", "Lumen Lane", "2026-02-17", 0),
     ("MadeUp.WindowsShell", "Start", "Microsoft Windows", "", 19 * MIB),
     ("MadeUp.WindowsLock", "Windows Default Lock Screen", "Microsoft Windows", "", 2 * MIB + 40 * KIB),
+];
+
+/// Two more for the picture `left`: apps the Microsoft Store no longer has.
+#[rustfmt::skip]
+const LEFT: [(&str, &str, &str, &str, u64); 2] = [
+    ("Microsoft.MSPaint", "Paint 3D", "Microsoft Corporation", "2024-03-12", 118 * MIB),
+    ("Microsoft.Office.OneNote", "OneNote for Windows 10", "Microsoft Corporation", "2025-06-04", 171 * MIB),
 ];
 
 /// 2026-01-01: the days count from there, for the order only.
@@ -172,6 +179,7 @@ fn back(app: &App) -> Back {
     match app.name() {
         "Night Lamp" => Back::Nowhere,
         "Weather" => Back::Here,
+        _ if app.left_store().is_some() => Back::Nowhere,
         _ => Back::Store,
     }
 }
@@ -286,7 +294,8 @@ fn packages() -> Vec<Package> {
         part,
         ..Package::default()
     };
-    let apps = APPS.iter().zip(1u16..).map(|(a, n)| {
+    let left = LEFT.iter().filter(|_| step() == "left");
+    let apps = APPS.iter().chain(left).zip(1u16..).map(|(a, n)| {
         let (name, shown, publisher, day, _) = *a;
         let system = publisher == "Microsoft Windows";
         // Days in order: "2026-10-02" as a number, spread far enough apart to sort by.

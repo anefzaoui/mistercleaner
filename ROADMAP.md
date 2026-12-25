@@ -278,6 +278,7 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
     - ✅ Edge is never offered there: its package is only its entry in Windows
     - ✅ Nor is any other package that is only a program's entry in Windows: the program would stay, and be said to be removed
     - ✅ The page says by itself when an earlier removal was cut in the middle, and a cut "Put back" is told from a cut removal
+    - ✅ Twelve more apps and a codec the Microsoft Store no longer offers need a yes of their own before they go; for every other app the question has a link to its page in the Store, to look first
     - ✅ Before a codec goes, its question says that some photos, videos or sounds may no longer open
     - ✅ Windows Subsystem for Android stays, and so does any part of Windows nobody has looked up yet
     - ✅ The apps are read once for a whole question, and each again right before it goes; an app Windows never answered for is settled after ten minutes, never unknown for good
