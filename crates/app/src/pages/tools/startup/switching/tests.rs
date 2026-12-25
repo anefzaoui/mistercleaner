@@ -980,14 +980,10 @@ fn what_became_of_an_open_switch_has_its_words() {
     let mut p = not_on_the_disk();
     p.switching.look(&p.ctx);
     p.until(Switching::idle);
-    let mut all = Vec::new();
-    let mut s = crate::own_changes::made_up(p.dir.path(), p.system.clone()).unwrap();
-    while all.is_empty() {
-        if let Some(News::Opened(_, batches)) = s.look() {
-            all = batches;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    own_changes::let_go(p.dir.path());
+    let act = Act::SwitchStartup;
+    let (own, _) = own_changes::door::tried(act, p.dir.path(), p.system.clone());
+    let all: Vec<BatchView> = own.batches().cloned().collect();
     let id = all[0].id;
     let said = |found: &[Found]| {
         let found: Vec<_> = found.iter().map(|f| (id, 1, f.clone())).collect();
