@@ -154,6 +154,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ A build other people get holds no folder or name of the computer that made it (`-ToShare`), and a check that finds one ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - 🔄 A zip for testers, built and checked by one script: the program, its licences and a read-me in plain words; the first one waits for its trial in the virtual machines ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ One constant for each act that changes a PC, all off today: none can be set while its button starts nothing, and a button that is off takes no click ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
   - ✅ The licence texts of every library built into the program, gathered from their own sources for the copies people get; one without a text fails by name ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))

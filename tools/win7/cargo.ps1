@@ -35,6 +35,10 @@ if ($LASTEXITCODE) { throw "rustup couldn't install $toolchain with rust-src" }
 $cl = $env:CL
 $own = @("--target", $target, "-Zbuild-std=std,panic_abort")
 if ($ToShare) {
+  # With one of these cargo takes no flags from its configuration: neither the ones below nor the target's own.
+  foreach ($name in "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS") {
+    if (Test-Path "env:$name") { throw "-ToShare can't be used while $name is set: cargo would leave out this build's flags" }
+  }
   $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
   $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
   $built = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
