@@ -351,23 +351,75 @@ const WORK: [(&str, &str, Kept); 37] = [
     ("MicrosoftWindows.Client.WebExperience", "", Kept::Nothing),
 ];
 
-/// Apps that came from the Microsoft Store and aren't there any more, by Microsoft's own pages (read
-/// 2026-12-25). One that is removed can't be installed again.
-const LEFT_THE_STORE: [&str; 7] = [
+/// How it is known that an app isn't in the Microsoft Store any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftStore {
+    /// Microsoft says so.
+    Told,
+    /// It wasn't offered there when we looked: 25 December 2026, in the Store of the US.
+    Seen,
+}
+
+/// Apps that came from the Microsoft Store and aren't there any more (read 2026-12-25). One that is
+/// removed can't be installed again. The list goes stale by itself: of every other app the question only
+/// says that the Store may have it.
+const LEFT_THE_STORE: [(&str, LeftStore); 20] = [
     // https://learn.microsoft.com/windows/whats-new/deprecated-features and .../removed-features:
     // "removed from the Microsoft Store" in July 2024 (3D Builder), on 4 November 2024 (Paint 3D) and
-    // on 1 July 2026 (3D Viewer); Print 3D is no longer available there; Maps was to go by July 2025.
-    "Microsoft.3DBuilder",
-    "Microsoft.Microsoft3DViewer",
-    "Microsoft.MSPaint",
-    "Microsoft.Print3D",
-    "Microsoft.WindowsMaps",
+    // on 1 July 2026 (3D Viewer); Print 3D is no longer available there. Maps "was removed in July 2025":
+    // .../deprecated-features-resources.
+    ("Microsoft.3DBuilder", LeftStore::Told),
+    ("Microsoft.Microsoft3DViewer", LeftStore::Told),
+    ("Microsoft.MSPaint", LeftStore::Told),
+    ("Microsoft.Print3D", LeftStore::Told),
+    ("Microsoft.WindowsMaps", LeftStore::Told),
     // https://learn.microsoft.com/previous-versions/remote-desktop-client/overview
-    "Microsoft.RemoteDesktop",
+    ("Microsoft.RemoteDesktop", LeftStore::Told),
     // Mail and Calendar, "by the end of 2024": the Outlook blog of techcommunity.microsoft.com,
-    // "Keeping our Outlook Personal Email Users Safe".
-    "Microsoft.WindowsCommunicationsApps",
+    // "Keeping our Outlook Personal Email Users Safe". The Store's catalogue still offered it when we
+    // looked: careful all the same.
+    ("Microsoft.WindowsCommunicationsApps", LeftStore::Told),
+    // The rest: not offered in the Store when we looked, 25 December 2026 (US). The source is
+    // the Store's catalogue, which gives no way to get them. Their pages there (apps.microsoft.com) say
+    // the same, but for five that couldn't be read that day, where the catalogue is the only source:
+    // Skype, Whiteboard, Xbox Console Companion, Xbox Game Bar Plugin and HEVC.
+    // Cortana.
+    ("Microsoft.549981C3F5F10", LeftStore::Seen),
+    // MSN Sports.
+    ("Microsoft.BingSports", LeftStore::Seen),
+    // Tips.
+    ("Microsoft.Getstarted", LeftStore::Seen),
+    // The one from the device's maker. The one that is sold has an "s" at its end.
+    ("Microsoft.HEVCVideoExtension", LeftStore::Seen),
+    ("Microsoft.NetworkSpeedTest", LeftStore::Seen),
+    // OneNote for Windows 10.
+    ("Microsoft.Office.OneNote", LeftStore::Seen),
+    ("Microsoft.Office.Sway", LeftStore::Seen),
+    // Mobile Plans.
+    ("Microsoft.OneConnect", LeftStore::Seen),
+    ("Microsoft.People", LeftStore::Seen),
+    ("Microsoft.SkypeApp", LeftStore::Seen),
+    ("Microsoft.Whiteboard", LeftStore::Seen),
+    // Xbox Console Companion.
+    ("Microsoft.XboxApp", LeftStore::Seen),
+    // Xbox Game Bar Plugin.
+    ("Microsoft.XboxGameOverlay", LeftStore::Seen),
 ];
+
+/// Skype's publisher id: its own, not Microsoft's.
+const SKYPE: &str = "kzf8qxf38zg5c";
+
+/// Whether the app of this package name and publisher id left the Microsoft Store, and how that is
+/// known. Somebody else's app that only has the name didn't.
+pub fn left_store(name: &str, publisher_id: &str) -> Option<LeftStore> {
+    let mut all = LEFT_THE_STORE.iter();
+    let (listed, how) = all.find(|(n, _)| n.eq_ignore_ascii_case(name))?;
+    let theirs = match *listed {
+        "Microsoft.SkypeApp" => publisher_id.eq_ignore_ascii_case(SKYPE),
+        _ => (MICROSOFT.iter()).any(|id| publisher_id.eq_ignore_ascii_case(id)),
+    };
+    theirs.then_some(*how)
+}
 
 /// Microsoft Edge's packages: only its entry in Windows, the browser itself is installed elsewhere.
 const EDGE: [&str; 2] = ["Microsoft.MicrosoftEdge", "Microsoft.MicrosoftEdge.Stable"];
@@ -521,13 +573,14 @@ impl App {
         shown(&self.package.display_name).unwrap_or(&self.package.name)
     }
 
-    /// Whether the Microsoft Store may have it again: it came from there, and Microsoft doesn't say
-    /// that it left.
+    /// Whether the Microsoft Store may have it again: it came from there, and isn't known to have left.
     pub fn in_store(&self) -> bool {
-        let p = &self.package;
-        let left = LEFT_THE_STORE.iter();
-        let left = left.filter(|n| p.name.eq_ignore_ascii_case(n)).count() > 0;
-        p.from_store && !(left && from_microsoft(p))
+        self.package.from_store && self.left_store().is_none()
+    }
+
+    /// How it is known that the Microsoft Store doesn't have it any more; none when it isn't.
+    pub fn left_store(&self) -> Option<LeftStore> {
+        left_store(&self.package.name, &self.package.publisher_id)
     }
 
     /// What the person may have made in it; none when nobody has looked it up.
@@ -864,12 +917,16 @@ mod tests {
             let group = group(&package).expect("an app");
             App { package, group }.in_store()
         };
-        for name in LEFT_THE_STORE {
-            assert!(!there(name, STORE, true), "{name}");
-            assert!(!there(&name.to_uppercase(), STORE, true), "{name}");
+        for (name, _) in LEFT_THE_STORE {
+            let by = match name {
+                "Microsoft.SkypeApp" => SKYPE,
+                _ => STORE,
+            };
+            assert!(!there(name, by, true), "{name}");
+            assert!(!there(&name.to_uppercase(), by, true), "{name}");
             // Somebody else's app that only has the name.
             assert!(there(name, "abc", true), "{name}");
-            let named = rules().iter().any(|r| r.fits(&name.to_lowercase(), STORE));
+            let named = rules().iter().any(|r| r.fits(&name.to_lowercase(), by));
             assert!(named, "{name} isn't in the table");
         }
         assert!(there("Microsoft.Paint", STORE, true));
