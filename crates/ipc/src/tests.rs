@@ -362,6 +362,9 @@ fn the_command_line() {
     assert!(parse_args(&[]).is_none());
 }
 
+/// Later than anything here takes, on a slow computer too: only a hang gets there.
+const NEVER: Duration = Duration::from_secs(60);
+
 /// Send `data` to a fresh local socket and return what `read_request` makes of it.
 fn request_from(data: Vec<u8>) -> Result<String, Option<TooLarge>> {
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -372,7 +375,7 @@ fn request_from(data: Vec<u8>) -> Result<String, Option<TooLarge>> {
         std::thread::sleep(Duration::from_millis(300));
     });
     let (conn, _) = l.accept().unwrap();
-    let got = read_request(&conn);
+    let got = read_request(&conn, NEVER);
     client.join().unwrap();
     got
 }
@@ -390,6 +393,27 @@ fn request_lines_are_bounded() {
         ),
         "oversized"
     );
+}
+
+/// The request has one deadline, not one for each piece: a client that sends a byte now and then is given
+/// up, and its place is free.
+#[test]
+fn a_request_sent_a_byte_at_a_time_is_given_up_at_the_deadline() {
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = l.local_addr().unwrap();
+    let client = std::thread::spawn(move || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let until = std::time::Instant::now() + NEVER;
+        // Until the other end is gone, or long past the deadline: then its line ends as a whole one.
+        while std::time::Instant::now() < until && s.write_all(b"x").is_ok() {
+            std::thread::sleep(REQUEST_DEADLINE / 20);
+        }
+    });
+    let (conn, _) = l.accept().unwrap();
+    let got = read_request(&conn, REQUEST_DEADLINE);
+    assert!(matches!(got, Err(None)), "it was waited for");
+    drop(conn);
+    client.join().unwrap();
 }
 
 /// A running accept loop on a fresh port: (port, received commands).
@@ -423,29 +447,26 @@ fn test_server_gated(
 
 fn exchange(port: u16, data: &[u8]) -> String {
     let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    // Only a hang gets there: a server that says nothing closes the line.
-    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    // A server that says nothing closes the line.
+    s.set_read_timeout(Some(NEVER)).unwrap();
     s.write_all(data).unwrap();
     let mut reply = String::new();
     let _ = BufReader::new(s).read_line(&mut reply);
     reply
 }
 
-/// A client that connects and says nothing is waited for (3 s) while others are served: a real
-/// command is answered with the silent one's line still open. A server that took one at a time would
-/// have closed that line first, every time. A machine that stands still for those 3 s closes it too,
-/// which shows nothing: then a new silent client is tried.
+/// A client that connects and says nothing is waited for while others are served: a real command is
+/// answered with the silent one's line still open. A server that took one at a time would never answer.
 #[test]
 fn a_slow_client_does_not_hold_up_a_real_command() {
     let (port, rx) = test_server("secret");
     let line = r#"{"token":"secret","show":"registry"}"#.to_owned() + "\n";
-    let still_open = (0..10).any(|_| {
-        let slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        assert_eq!(exchange(port, line.as_bytes()), "ok\n");
-        slow.set_nonblocking(true).unwrap();
-        matches!(slow.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
-    });
-    assert!(still_open, "the silent client was always done with first");
+    let slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    assert_eq!(exchange(port, line.as_bytes()), "ok\n");
+    slow.set_nonblocking(true).unwrap();
+    let still_open =
+        matches!(slow.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+    assert!(still_open, "the silent client was done with first");
     assert_eq!(rx.recv().unwrap().cmd.show.as_deref(), Some("registry"));
 }
 
@@ -498,13 +519,14 @@ fn web_pages_and_wrong_tokens_get_nothing() {
     assert!(rx.try_recv().is_err());
 }
 
-/// Every command the app was given so far (waiting a moment for the last ones).
+/// Every command the app was given so far: one is given before it is answered.
 fn given(rx: &std::sync::mpsc::Receiver<Incoming>) -> Vec<Command> {
-    let mut all = Vec::new();
-    while let Ok(inc) = rx.recv_timeout(Duration::from_millis(500)) {
-        all.push(inc.cmd);
-    }
-    all
+    rx.try_iter().map(|inc| inc.cmd).collect()
+}
+
+/// What the server on `port` answers to `cmd`.
+fn answer(port: u16, cmd: &Command, id: Option<&str>) -> String {
+    exchange_at(port, "secret".into(), cmd, id, NEVER).expect("an answer")
 }
 
 fn show(section: &str) -> Command {
@@ -520,28 +542,19 @@ fn show(section: &str) -> Command {
 fn a_hand_over_sent_again_is_given_once() {
     let (port, rx) = test_server("secret");
     let cmd = show("registry");
-    let wait = Duration::from_secs(5);
     for _ in 0..3 {
-        let answer = exchange_at(port, "secret".into(), &cmd, Some("hand-over-1"), wait);
-        assert_eq!(answer.ok().as_deref(), Some("ok"));
+        assert_eq!(answer(port, &cmd, Some("hand-over-1")), "ok");
     }
-    let other = exchange_at(port, "secret".into(), &cmd, Some("hand-over-2"), wait);
-    assert_eq!(other.ok().as_deref(), Some("ok"));
+    assert_eq!(answer(port, &cmd, Some("hand-over-2")), "ok");
     // No id: taken as it comes.
     for _ in 0..2 {
-        assert_eq!(
-            exchange_at(port, "secret".into(), &cmd, None, wait)
-                .ok()
-                .as_deref(),
-            Some("ok")
-        );
+        assert_eq!(answer(port, &cmd, None), "ok");
     }
     assert_eq!(given(&rx).len(), 4);
     // An id that isn't one is ignored, not trusted.
     let bad = "x".repeat(65);
     for _ in 0..2 {
-        let answer = exchange_at(port, "secret".into(), &cmd, Some(&bad), wait);
-        assert_eq!(answer.ok().as_deref(), Some("ok"));
+        assert_eq!(answer(port, &cmd, Some(&bad)), "ok");
     }
     assert_eq!(given(&rx).len(), 2);
 }
@@ -550,43 +563,32 @@ fn a_hand_over_sent_again_is_given_once() {
 /// the answer and sent again doesn't give the command twice.
 #[test]
 fn an_answer_too_late_does_not_give_a_command_twice() {
-    let (port, rx) = test_server_waking("secret", || {
-        std::thread::sleep(Duration::from_secs(2));
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is_woken = woken.clone();
+    // Awake once `go` is dropped, which is after every answer.
+    let (port, rx) = test_server_waking("secret", move || {
+        let _ = wait.lock().unwrap().recv_timeout(NEVER * 2);
+        is_woken.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     let cmd = show("custom");
-    let started = std::time::Instant::now();
-    let answer = exchange_at(
-        port,
-        "secret".into(),
-        &cmd,
-        Some("slow-1"),
-        Duration::from_secs(5),
-    );
-    assert_eq!(answer.ok().as_deref(), Some("ok"));
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "answered before the app was woken: {:?}",
-        started.elapsed()
-    );
-    // Every attempt with the one id, at once.
+    assert_eq!(answer(port, &cmd, Some("slow-1")), "ok");
+    // Every attempt with the one id, at once. One of them may find no place.
     let attempts: Vec<_> = (0..8)
         .map(|_| {
             let cmd = cmd.clone();
             std::thread::spawn(move || {
-                exchange_at(
-                    port,
-                    "secret".into(),
-                    &cmd,
-                    Some("slow-2"),
-                    Duration::from_secs(5),
-                )
+                exchange_at(port, "secret".into(), &cmd, Some("slow-2"), NEVER)
             })
         })
         .collect();
     for a in attempts {
         let _ = a.join().unwrap();
     }
+    assert!(!woken.load(std::sync::atomic::Ordering::SeqCst));
     assert_eq!(given(&rx).len(), 2, "slow-1 and slow-2, once each");
+    drop(go);
 }
 
 /// More connections than the channel handles at once are told `busy` (nothing was taken), not
@@ -594,39 +596,22 @@ fn an_answer_too_late_does_not_give_a_command_twice() {
 #[test]
 fn over_the_limit_is_busy_and_nothing_is_lost() {
     let (port, rx) = test_server("secret");
-    // Connections that say nothing hold every place for up to 3 s.
+    // Connections that say nothing hold every place. They are taken in turn, before the next one.
     let silent: Vec<_> = (0..MAX_IN_FLIGHT)
         .map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap())
         .collect();
-    std::thread::sleep(Duration::from_millis(300));
     let cmd = show("tools");
-    let answer = exchange_at(
-        port,
-        "secret".into(),
-        &cmd,
-        Some("busy-1"),
-        Duration::from_secs(5),
-    );
+    let once = || exchange_at(port, "secret".into(), &cmd, Some("busy-1"), NEVER).ok();
     // `busy`, or the line reset as it closed (the request unread): not `ok`.
-    assert_ne!(answer.ok().as_deref(), Some("ok"), "nothing was taken");
+    assert_ne!(once().as_deref(), Some("ok"), "nothing was taken");
     assert!(rx.try_recv().is_err());
     // Sent again with the same id until the places free up: taken once.
-    let until = std::time::Instant::now() + Duration::from_secs(10);
-    while exchange_at(
-        port,
-        "secret".into(),
-        &cmd,
-        Some("busy-1"),
-        Duration::from_secs(5),
-    )
-    .ok()
-    .as_deref()
-        != Some("ok")
-    {
+    drop(silent);
+    let until = std::time::Instant::now() + NEVER;
+    while once().as_deref() != Some("ok") {
         assert!(std::time::Instant::now() < until, "never taken");
         std::thread::sleep(Duration::from_millis(100));
     }
-    drop(silent);
     assert_eq!(given(&rx).len(), 1);
 }
 
@@ -641,16 +626,10 @@ fn many_hand_overs_at_once_each_given_exactly_once() {
                 let cmd = show(&format!("section-{i}"));
                 let id = format!("load-{i}");
                 let mut oks = 0;
-                let until = std::time::Instant::now() + Duration::from_secs(20);
+                let until = std::time::Instant::now() + NEVER;
                 // Three attempts that each must be taken, or seen as taken before.
                 while oks < 3 && std::time::Instant::now() < until {
-                    let a = exchange_at(
-                        port,
-                        "secret".into(),
-                        &cmd,
-                        Some(&id),
-                        Duration::from_secs(5),
-                    );
+                    let a = exchange_at(port, "secret".into(), &cmd, Some(&id), NEVER);
                     if a.ok().as_deref() == Some("ok") {
                         oks += 1;
                     } else {
@@ -678,12 +657,11 @@ fn a_hand_over_line_carries_its_id() {
     let port = l.local_addr().unwrap().port();
     let server = std::thread::spawn(move || {
         let (conn, _) = l.accept().unwrap();
-        let line = read_request(&conn).ok().unwrap();
+        let line = read_request(&conn, NEVER).ok().unwrap();
         let _ = (&conn).write_all(b"ok\n");
         line
     });
-    let wait = Duration::from_secs(5);
-    let answer = exchange_at(port, "t".into(), &show("sysinfo"), Some("d-1"), wait);
+    let answer = exchange_at(port, "t".into(), &show("sysinfo"), Some("d-1"), NEVER);
     assert_eq!(answer.ok().as_deref(), Some("ok"));
     let line = server.join().unwrap();
     assert!(line.contains("\"id\":\"d-1\""), "{line}");

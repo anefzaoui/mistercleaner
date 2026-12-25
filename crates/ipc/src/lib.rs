@@ -769,6 +769,14 @@ pub fn endpoint_path() -> Option<PathBuf> {
 /// How long a sender reads for the app's answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(2);
 
+/// How long the app may take to be reached at its port. Longer in this crate's tests, so that a computer
+/// that stops for a few seconds fails none of them.
+const CONNECT_WITHIN: Duration = if cfg!(test) {
+    Duration::from_secs(60)
+} else {
+    Duration::from_millis(500)
+};
+
 /// Why a command didn't reach the app.
 #[derive(Debug)]
 pub enum SendError {
@@ -836,7 +844,7 @@ fn exchange_at(
     let not_running = |e: String| SendError::NotRunning(e);
     let refused = |e: std::io::Error| SendError::Refused(e.to_string());
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500))
+    let mut s = TcpStream::connect_timeout(&addr, CONNECT_WITHIN)
         .map_err(|e| not_running(e.to_string()))?;
     s.set_read_timeout(Some(wait)).ok();
     let line = serde_json::to_string(&Envelope {
@@ -993,7 +1001,7 @@ fn handle(
     delivered: &std::sync::Mutex<Delivered>,
     wake: &dyn Fn(),
 ) {
-    let line = match read_request(conn) {
+    let line = match read_request(conn, REQUEST_HERE) {
         Ok(line) => line,
         // Said so, so the sender doesn't take silence for an app that isn't there.
         Err(Some(TooLarge)) => {
@@ -1103,14 +1111,21 @@ fn same_secret(a: &str, b: &str) -> bool {
 /// time a client gets to send it.
 const MAX_REQUEST: usize = 64 << 10;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(3);
+/// The time that is used: in this crate's tests a silent client is waited for until it leaves, so that
+/// a computer that stops for a few seconds doesn't free its place.
+const REQUEST_HERE: Duration = if cfg!(test) {
+    Duration::from_secs(600)
+} else {
+    REQUEST_DEADLINE
+};
 
 /// A request line over `MAX_REQUEST`.
 struct TooLarge;
 
-/// One request line, read with a size cap checked as bytes arrive and an overall deadline, so a
+/// One request line, read with a size cap checked as bytes arrive and an overall deadline (`within`), so a
 /// client trickling bytes (or a web page probing the port) can't hold the listener. `Err(None)`:
 /// nothing usable (closed, too slow, not UTF-8).
-fn read_request(conn: &TcpStream) -> Result<String, Option<TooLarge>> {
+fn read_request(conn: &TcpStream, within: Duration) -> Result<String, Option<TooLarge>> {
     use std::io::Read;
     let start = std::time::Instant::now();
     conn.set_read_timeout(Some(Duration::from_millis(250)))
@@ -1121,7 +1136,7 @@ fn read_request(conn: &TcpStream) -> Result<String, Option<TooLarge>> {
         if buf.len() > MAX_REQUEST {
             return Err(Some(TooLarge));
         }
-        if start.elapsed() > REQUEST_DEADLINE {
+        if start.elapsed() > within {
             return Err(None);
         }
         match (&*conn).read(&mut chunk) {
