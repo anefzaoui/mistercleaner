@@ -244,9 +244,10 @@ Phase E, the classic cleaner's features done properly:
   - 🔄 Uninstall starts the selected program's own uninstaller, with a question before every start
     - ✅ Agreed: a program's own uninstaller may be started, which can't be undone by us, with a question before every start ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
     - ✅ The rules for what is started, and when nothing is
-    - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; closed in every build until it is proven in test machines
+    - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; open for people with this step, once the runs on Windows 7, 10 and 11 have passed
     - ✅ Of the programs in the Windows folder only known uninstallers are started, a program goes by the path it really has and not by a short name or another drive's letter, what `rundll32` and old uninstallers are told is judged, and an uninstaller that never closes can be left with "Don't wait for it"
     - ✅ The entry is looked at while the uninstaller is open too: a program that is gone is said to be gone, also when its uninstaller's process stays ([#356](https://github.com/anefzaoui/mistercleaner/issues/356))
+    - ✅ What is said fits in the smallest window; an entry that went while its name stays in the list is told as that; when Windows' installer is busy and stays so, a restart is named
   - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
