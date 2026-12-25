@@ -397,7 +397,7 @@ const SAID: [&str; 4] = [
     "A report of what went wrong was saved on this computer. Nothing has been sent.",
     "To help fix it, click Copy report, then Report on GitHub, and paste it into the form that opens.",
     "The form opens empty. What you put there goes to GitHub, and is public once you submit it.",
-    "The report names your Windows, processor, this program's folder and what loads into it, and ends with the log's last lines.",
+    "The report names your Windows, processor, this program's folder and what loads into it, and has the log's last lines.",
 ];
 
 /// What it says when a memory dump is in the report's folder. Explorer may hide both files' endings, so
