@@ -631,13 +631,17 @@ fn a_cut_removal_is_said_by_the_page_itself_once() {
         .as_millis() as u64;
     old.cut = true;
     let words = "Mister Cleaner ended while it removed apps.";
-    let (mut p, _) = page_after(None, whole, vec![old.clone()]);
+    let (mut p, log) = page_after(None, whole, vec![old.clone()]);
     p.until("told", |p| p.says(words));
     assert!(p.shows("Calculator"), "the list is there");
+    // Back on the list before the journal is read again: what is read then is no news either.
+    let reading = log.lock().unwrap();
     p.press("Removed apps");
     p.until("listed", |p| p.says("Back to the apps"));
     assert!(!p.says(words));
     p.press("Back to the apps");
+    assert!(p.shows("Calculator"), "the list again");
+    drop(reading);
     p.until("ready", |p| {
         p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
     });
