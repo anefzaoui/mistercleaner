@@ -157,3 +157,31 @@ fn a_plate_carries_the_picture_made_for_one() {
     let shown = corner_and_middle(&app.shown(false));
     assert_eq!(shown, (solid(BLUE), solid(WHITE)));
 }
+
+#[test]
+fn a_full_colour_icon_stays_exactly_as_it_is() {
+    // White for the most part, with a coloured edge: an envelope, a calendar's page.
+    let paint = |x: u32, y: u32| match (x, y) {
+        (0..4, _) | (_, 0..4) => Rgba([0; 4]),
+        (4..6, _) => Rgba([0, 120, 215, 255]),
+        _ => Rgba([255, 255, 255, 255]),
+    };
+    let app = App::new("#0063B1")
+        .glyph(PLATED, WHITE)
+        .picture(UNPLATED, paint);
+    let file = png_file(
+        &root(app.0.path()),
+        &app.assets().join(format!("L.{UNPLATED}.png")),
+    );
+    for dark in [false, true] {
+        assert_eq!(Some(app.shown(dark)), file, "dark {dark}");
+    }
+    // Pale or dark, a colour is a colour.
+    for colour in [[255, 250, 180], [0, 10, 70]] {
+        let app = App::new("#0063B1").glyph(UNPLATED, colour);
+        for dark in [false, true] {
+            let shown = corner_and_middle(&app.shown(dark));
+            assert_eq!(shown, (NOTHING, solid(colour)), "dark {dark}");
+        }
+    }
+}
