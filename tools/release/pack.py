@@ -68,6 +68,8 @@ PAGE_OF = {
 # Constants there that are no act: how far an act may go. The app does nothing by one alone, so the
 # read-me has no sentence for it.
 HOW_FAR = {"SETS_PROVEN"}
+# But once the app cleans, what it leaves alone meanwhile belongs in the read-me.
+DATABASES_STAY = "this version leaves databases alone"
 WORKS = "\nWhat works:\n"
 # As long as all are false; and what the read-me has to have once one isn't.
 ONLY_LOOKS = "This version only looks at your PC."
@@ -150,8 +152,8 @@ def check_acts(readme: str, abilities: str) -> None:
     }
     if odd := sorted(can.keys() ^ (NOT_YET.keys() | HOW_FAR)):
         raise Stop(f"{', '.join(odd)}: not both in {ABILITIES} and in pack.py's NOT_YET or HOW_FAR")
-    can = {act: can[act] for act in NOT_YET}
     text = " ".join(readme.split())
+    can, proven = {act: can[act] for act in NOT_YET}, can["SETS_PROVEN"]
     for act, sentence in NOT_YET.items():
         if can[act] == (sentence in text):
             raise Stop(f"README.txt and the app disagree on {act} ({'on' if can[act] else 'off'} in the app)")
@@ -166,6 +168,8 @@ def check_acts(readme: str, abilities: str) -> None:
         if can[act] != (page in works):
             name = ": ".join(filter(None, page))
             raise Stop(f'README.txt lists {name} under "What works:", or not, against {act} in the app')
+    if can["CLEAN"] and proven == (DATABASES_STAY in text):
+        raise Stop(f'README.txt and the app disagree on SETS_PROVEN ("{DATABASES_STAY}")')
 
 
 def this_copy(root: Path, version: str) -> dict[str, str]:
