@@ -89,6 +89,7 @@ there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
   the app's page, only when pressed.
 - The journal keeps what was; the list compares it with what Windows has now. An app that was put back,
   or wasn't removed, and is gone all the same says so, and can be put back where there is a way back now.
+  The way back of every row is the one there is today, not the one there was on the day of the removal.
   One that can't be looked at isn't called gone.
 - Started as administrator, or as another account, Mister Cleaner removes nothing here: apps belong
   to the account that uses them.
