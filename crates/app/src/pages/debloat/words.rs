@@ -188,7 +188,10 @@ pub fn although(app: &App, back: Back) -> Option<String> {
         Some(w) if w.kept == Kept::Opens => {
             Some("some photos, videos or sounds may no longer open".to_owned())
         }
-        Some(_) => app.work().map(|what| format!("{what} may be lost")),
+        Some(w) if matches!(w.kept, Kept::InTheApp | Kept::Account) => {
+            Some(format!("{} may be lost", w.what))
+        }
+        Some(_) => None,
     };
     let why = match (back, lost) {
         (Back::Nowhere, Some(lost)) => format!("it can't be put back, and {lost}"),
