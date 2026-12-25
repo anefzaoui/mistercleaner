@@ -184,7 +184,8 @@ fn vm_cut_put_back() {
     let (mut engine, _) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
     let last = engine.batches().last().expect("a batch");
     let step = last.steps.values().next_back().expect("a step");
-    assert!(step.step.change.removes_app(), "not an app: {step:?}");
+    let app = matches!(step.step.change, Change::RemovePackage { .. });
+    assert!(app, "not an app: {step:?}");
     let (batch, seq) = (last.id, step.seq);
     let back = engine.undo_change(batch, seq, UndoOptions::default());
     println!("PUT BACK\t{batch}\t{seq}\t{back:?}");
