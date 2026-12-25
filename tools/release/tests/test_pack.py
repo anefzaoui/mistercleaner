@@ -72,7 +72,8 @@ def program(machine=0x8664, version=VERSION, rest=b"", commit=COMMIT) -> bytes:
 
 
 def abilities(on=()) -> str:
-    return "".join(f"/// An act.\npub const {a}: bool = {str(a in on).lower()};\n" for a in pack.NOT_YET)
+    names = [*pack.NOT_YET, *pack.HOW_FAR]
+    return "".join(f"/// An act.\npub const {a}: bool = {str(a in on).lower()};\n" for a in names)
 
 
 def works(readme: str, page: str) -> str:
@@ -287,6 +288,15 @@ class Packing(unittest.TestCase):
         self.stops("FORMAT_A_DRIVE")
         source.write_text(abilities().replace("pub const CLEAN:", "pub const CLEANS:"))
         self.stops("CLEAN")
+
+    def test_how_far_an_act_may_go_is_no_act(self):
+        source = self.root / pack.ABILITIES
+        for value in ("false", "true"):
+            source.write_text(re.sub(r"(SETS_PROVEN: bool =) \w+", rf"\1 {value}", abilities()))
+            self.pack().unlink()
+        # A read-me that says the app cleans is still wrong: that takes the act itself.
+        source.write_text(abilities().replace("SETS_PROVEN", "SETS"))
+        self.stops("SETS_PROVEN")
 
     def test_the_real_read_me_and_the_real_app_agree_on_what_it_does(self):
         readme = (pack.ROOT / "tools/release/README.txt").read_text("utf-8")

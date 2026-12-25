@@ -65,6 +65,9 @@ PAGE_OF = {
     "REMOVE_APPS": ("Debloat", "Apps"),
     "DELETE_FOR_GOOD": ("Tools", "Drive Wiper"),
 }
+# Constants there that are no act: how far an act may go. The app does nothing by one alone, so the
+# read-me has no sentence for it.
+HOW_FAR = {"SETS_PROVEN"}
 WORKS = "\nWhat works:\n"
 # As long as all are false; and what the read-me has to have once one isn't.
 ONLY_LOOKS = "This version only looks at your PC."
@@ -145,8 +148,9 @@ def check_acts(readme: str, abilities: str) -> None:
         name: value == "true"
         for name, value in re.findall(r"^pub const (\w+): bool = (true|false);", abilities, re.MULTILINE)
     }
-    if odd := sorted(can.keys() ^ NOT_YET.keys()):
-        raise Stop(f"{', '.join(odd)}: not both in {ABILITIES} and in pack.py's NOT_YET")
+    if odd := sorted(can.keys() ^ (NOT_YET.keys() | HOW_FAR)):
+        raise Stop(f"{', '.join(odd)}: not both in {ABILITIES} and in pack.py's NOT_YET or HOW_FAR")
+    can = {act: can[act] for act in NOT_YET}
     text = " ".join(readme.split())
     for act, sentence in NOT_YET.items():
         if can[act] == (sentence in text):
