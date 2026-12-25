@@ -156,6 +156,14 @@ class Packing(unittest.TestCase):
                 self.stops(name)
         self.pack()
 
+    def test_the_symbols_beside_the_program_stay_there(self):
+        """They hold the linker's command line, with the folders of the computer that built it."""
+        for folder in (self.exe.parent, self.lists, self.root):
+            (folder / "mistercleaner.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0")
+        with zipfile.ZipFile(self.pack()) as z:
+            self.assertFalse([n for n in z.namelist() if n.lower().endswith(".pdb")])
+            self.assertFalse([n for n in z.namelist() if pack.SYMBOLS in z.read(n)])
+
     def test_symbols_under_another_name_stop_it(self):
         (self.root / "LICENSE").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0")
         self.stops("LICENSE.txt", "symbols")
