@@ -253,9 +253,13 @@ pub fn stays_short(why: &Stay) -> &'static str {
     }
 }
 
-/// While an order waits for another page of this Mister Cleaner.
+/// While the look at the ticked apps waits for another page of this Mister Cleaner.
 pub const WAITS: &str = "Another page of Mister Cleaner is at work, or its question is open. This \
                          goes on by itself after it.";
+
+/// While a removal or a return waits for it, which isn't done long after the person said so.
+pub const WAITS_SHORTLY: &str = "Another page of Mister Cleaner is at work, or its question is open. \
+                                 This waits for it up to ten seconds, and is given up after that.";
 
 /// The same for the results, which are shown as they were last read.
 pub const LOOK_WAITS: &str = "Another page of Mister Cleaner is at work, or its question is open. \
@@ -268,9 +272,11 @@ pub fn failure(why: &Failure) -> String {
         Failure::Busy => "Another page of Mister Cleaner is at work, or its question is open. Try \
                           again after it."
             .to_owned(),
-        Failure::InUse => "Another Mister Cleaner has the record of changes open. Close that one, \
-                           or wait a moment, and try again."
-            .to_owned(),
+        Failure::InUse => {
+            "The record of changes is in use, maybe by another Mister Cleaner. Close \
+                           that one, or try again in a moment."
+                .to_owned()
+        }
         Failure::Damaged => "Mister Cleaner's record of changes is damaged, so nothing is removed \
                              or put back."
             .to_owned(),
@@ -506,12 +512,13 @@ mod tests {
         assert!(removal_failed(&Failure::Busy).starts_with("No app was removed."));
     }
 
-    /// The same Mister Cleaner is never told to be closed, and another one isn't called a page.
+    /// The same Mister Cleaner is never told to be closed, and another one isn't called a page. Another
+    /// program can have the record too, so who it is stays a guess.
     #[test]
     fn another_page_is_told_from_another_mister_cleaner() {
         let (page, other) = (failure(&Failure::Busy), failure(&Failure::InUse));
         assert!(page.contains("Another page of Mister Cleaner") && !page.contains("Close"));
-        assert!(other.contains("Another Mister Cleaner") && !other.contains("page"));
+        assert!(other.contains("maybe by another Mister Cleaner") && !other.contains("page"));
     }
 
     /// Where an app that wasn't ticked is now isn't known: only that this copy didn't come from the

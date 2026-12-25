@@ -34,7 +34,7 @@ pub enum Failure {
     Closed(Closed),
     /// Another page of this Mister Cleaner is at work, or its question is open: it is free after it.
     Busy,
-    /// Another Mister Cleaner has the journal open.
+    /// Another Mister Cleaner has the journal open, or another program has its folder in use.
     InUse,
     /// Lines of the journal are damaged.
     Damaged,
