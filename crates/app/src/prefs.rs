@@ -48,9 +48,14 @@ pub const AFTER_THE_WINDOW: Duration = Duration::from_secs(8);
 /// The window is gone: a save it didn't see the end of is waited for, since the program's end would
 /// cut it off. The log says when the last change is lost.
 pub fn after_the_window() {
+    the_rest_saved(AFTER_THE_WINDOW);
+}
+
+/// [`after_the_window`], for `limit` at most.
+pub fn the_rest_saved(limit: Duration) {
     let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(last) = last
-        && !last.save(AFTER_THE_WINDOW)
+        && !last.save(limit)
     {
         tracing::warn!("the last change to the settings couldn't be saved; the file is as before");
     }

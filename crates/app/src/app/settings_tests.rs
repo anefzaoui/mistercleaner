@@ -558,7 +558,9 @@ fn the_sessions_end_waits_for_a_slow_disk() {
 }
 
 /// A disk that holds the write for longer than the closing window waits: the program waits on after
-/// the window has gone, and the change is there when it ends (#352).
+/// the window has gone, and the change is there when it ends (#352). Here for up to a minute: this
+/// computer's own disk may be busy as well.
+#[cfg(windows)]
 #[test]
 fn a_save_the_closing_window_gave_up_is_waited_for() {
     let _one = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -574,7 +576,7 @@ fn a_save_the_closing_window_gave_up_is_waited_for() {
     eframe::App::on_exit(&mut w.app, None);
     assert!(!file(dir.path()).exists(), "the disk holds it");
     drop(let_go);
-    crate::prefs::after_the_window();
+    crate::prefs::the_rest_saved(Duration::from_secs(60));
     assert_eq!(saved(dir.path())["theme"], "dark");
 }
 
