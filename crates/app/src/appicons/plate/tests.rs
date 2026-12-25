@@ -141,3 +141,19 @@ fn the_picture_made_for_light_places_comes_first_in_the_light_look() {
     let shown = corner_and_middle(&app.shown(true));
     assert_eq!(shown, (NOTHING, solid(WHITE)));
 }
+
+#[test]
+fn a_plate_carries_the_picture_made_for_one() {
+    // The plain file is the tile's: its glyph is smaller, with room around it.
+    let app = App::new("#0063B1")
+        .glyph(PLATED, WHITE)
+        .picture(UNPLATED, |_, _| Rgba([255; 4]));
+    let shown = corner_and_middle(&app.shown(false));
+    assert_eq!(shown, (solid(BLUE), solid(WHITE)));
+    // An empty one is no picture: the glyph it has stays.
+    let app = App::new("#0063B1")
+        .picture(PLATED, |_, _| Rgba([0; 4]))
+        .glyph(UNPLATED, WHITE);
+    let shown = corner_and_middle(&app.shown(false));
+    assert_eq!(shown, (solid(BLUE), solid(WHITE)));
+}
