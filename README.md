@@ -75,8 +75,9 @@ time.
 in light and dark. **Analyze** in Custom Clean lists what each ticked item would remove, System Info
 reads this PC's facts, Check for updates in the bottom bar asks GitHub for the latest version, and
 after a crash the next start offers a report. The theme and the last section are kept between runs.
-The change engine is built but not wired into the window yet. Nothing cleans, fixes or changes the system: Run Cleaner is off until
-the change engine is behind it. **Scan for Issues** in Registry lists entries that lead nowhere, and
+**Uninstall** in Tools starts a program's own uninstaller, after a question each time. The change engine
+is built but not wired into the window yet: nothing cleans or fixes the system, and Run Cleaner is off
+until the engine is behind it. **Scan for Issues** in Registry lists entries that lead nowhere, and
 fixes none yet. The Tools pages other than Uninstall and Startup show placeholders
 ([ROADMAP.md](ROADMAP.md)).
 
