@@ -123,6 +123,7 @@ impl Page {
     }
 
     /// Draws until `done`: another thread's work is seen, not timed.
+    #[track_caller]
     fn until(&mut self, done: impl Fn(&Page) -> bool) {
         let began = Instant::now();
         loop {
@@ -137,6 +138,7 @@ impl Page {
     }
 
     /// The button is pressed for program `n`, and its question is on the page.
+    #[track_caller]
     fn asked(&mut self, n: usize) -> String {
         self.select(n);
         self.click(UNINSTALL);
@@ -148,6 +150,7 @@ impl Page {
         self.desk.started.lock().unwrap().clone()
     }
 
+    #[track_caller]
     fn yes(&mut self) {
         let before = self.started().len();
         // From the box itself to its first button.
@@ -157,12 +160,14 @@ impl Page {
     }
 
     /// News of the newest start.
+    #[track_caller]
     fn told(&mut self, news: News) {
         self.told_of(self.started().len() - 1, news);
     }
 
+    #[track_caller]
     fn told_of(&mut self, n: usize, news: News) {
-        let name = self.started()[n].clone();
+        let name = short(&self.started()[n]);
         self.tell[n].send(news).unwrap();
         self.until(|p| {
             let mut all = p.st.asking.going.iter();
