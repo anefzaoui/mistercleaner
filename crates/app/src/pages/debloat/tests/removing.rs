@@ -93,7 +93,7 @@ fn package(name: &str, shown: &str) -> Package {
         full_name: format!("{name}_1"),
         publisher_id: "8wekyb3d8bbwe".into(),
         signed: Signed::Other,
-        from_store: shown != "Lamp" && shown != "Kite",
+        from_store: Some(shown != "Lamp" && shown != "Kite"),
         additions: Additions::None,
         linux: Linux::No,
         program: match shown {

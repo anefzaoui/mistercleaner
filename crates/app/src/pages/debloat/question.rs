@@ -101,7 +101,8 @@ impl Question {
                 about: format!("{}{}", app.version(), maker.unwrap_or_default()),
                 says: match &one.asked.goes {
                     Ok(shown) => {
-                        let back = words::comes_back(shown.back, app.left_store());
+                        let back =
+                            words::comes_back(shown.back, app.left_store(), app.package.from_store);
                         vec![words::loses(app), back]
                     }
                     Err(why) => vec![words::stays(why)],

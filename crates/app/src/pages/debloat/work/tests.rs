@@ -23,7 +23,7 @@ fn app_of(name: &str, version: u16) -> App {
         display_name: Some(name.into()),
         version: [version, 0, 0, 0],
         signed: Signed::Other,
-        from_store: true,
+        from_store: Some(true),
         additions: Additions::None,
         linux: Linux::No,
         program: Program::Here,

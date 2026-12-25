@@ -91,8 +91,8 @@ pub struct Package {
     /// When it was installed or last updated: seconds since 1970, and the local day shown.
     pub installed: Option<(i64, String)>,
     pub signed: Signed,
-    /// Windows says that it came from the Microsoft Store.
-    pub from_store: bool,
+    /// Whether it came from the Microsoft Store; none when Windows couldn't say.
+    pub from_store: Option<bool>,
     pub part: Part,
     pub additions: Additions,
     pub linux: Linux,
@@ -575,7 +575,7 @@ impl App {
 
     /// Whether the Microsoft Store may have it again: it came from there, and isn't known to have left.
     pub fn in_store(&self) -> bool {
-        self.package.from_store && self.left_store().is_none()
+        self.package.from_store == Some(true) && self.left_store().is_none()
     }
 
     /// How it is known that the Microsoft Store doesn't have it any more; none when it isn't.
@@ -913,7 +913,7 @@ mod tests {
     fn an_app_microsoft_took_out_of_the_store_isnt_there() {
         let there = |name: &str, id: &str, from_store: bool| {
             let mut package = whole(name, id);
-            package.from_store = from_store;
+            package.from_store = Some(from_store);
             let group = group(&package).expect("an app");
             App { package, group }.in_store()
         };

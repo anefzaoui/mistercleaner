@@ -276,9 +276,9 @@ fn read(p: &WinPackage, windows: Option<&Path>, around: &Around) -> Result<Packa
 }
 
 /// Whether Windows says that a package came from the Store: one a person or a company put there says
-/// something else, and one Windows doesn't say it of may be such a one.
-fn is_from_store(signed: Result<PackageSignatureKind>) -> bool {
-    matches!(signed, Ok(PackageSignatureKind::Store))
+/// something else. None when Windows can't say: it may be such a one, and isn't said to be.
+fn is_from_store(signed: Result<PackageSignatureKind>) -> Option<bool> {
+    signed.ok().map(|kind| kind == PackageSignatureKind::Store)
 }
 
 /// Whether `folder` is inside `windows` (Windows' own folder, canonical), both as the file system
@@ -298,12 +298,12 @@ mod tests {
     #[test]
     fn only_what_windows_says_so_of_is_from_the_store() {
         use windows::ApplicationModel::PackageSignatureKind as Kind;
-        assert!(super::is_from_store(Ok(Kind::Store)));
+        assert_eq!(super::is_from_store(Ok(Kind::Store)), Some(true));
         for other in [Kind::None, Kind::Developer, Kind::Enterprise, Kind::System] {
-            assert!(!super::is_from_store(Ok(other)), "{other:?}");
+            assert_eq!(super::is_from_store(Ok(other)), Some(false), "{other:?}");
         }
         let error = windows::core::Error::from_hresult(windows::core::HRESULT(-1));
-        assert!(!super::is_from_store(Err(error)));
+        assert_eq!(super::is_from_store(Err(error)), None);
     }
 
     use super::*;

@@ -135,8 +135,8 @@ pub fn loses(app: &App) -> String {
 }
 
 /// How one app comes back, for the question. `left`: how it is known that the Store doesn't have it any
-/// more.
-pub fn comes_back(back: Back, left: Option<LeftStore>) -> String {
+/// more. `from_store`: whether it came from there; none when Windows couldn't say.
+pub fn comes_back(back: Back, left: Option<LeftStore>, _from_store: Option<bool>) -> String {
     match back {
         Back::Store => format!("{STORE_MAY}; look there before you remove it. {CAN_TRY}"),
         _ => came_back(back, left),
@@ -305,8 +305,9 @@ pub fn unfinished(past: &[Past], now: u64) -> Option<String> {
     ))
 }
 
-/// Why an app wasn't put back, for the one named `name`.
-pub fn not_back(name: &str, why: &NotBack) -> String {
+/// Why an app wasn't put back, for the one named `name`. `left`: how it is known that the Store doesn't
+/// have it any more.
+pub fn not_back(name: &str, _left: Option<LeftStore>, why: &NotBack) -> String {
     match why {
         NotBack::NotKnownYet => format!(
             "{name} can't be put back yet: Windows hasn't said whether it removed it. Try \
@@ -355,7 +356,7 @@ mod tests {
     /// Whether Windows kept an app's files isn't known before the click: nothing is promised.
     #[test]
     fn an_app_from_the_store_is_promised_no_more_than_the_store() {
-        let said = comes_back(Back::Store, None);
+        let said = comes_back(Back::Store, None, Some(true));
         assert!(said.starts_with("The Microsoft Store may still have it; look there before"));
         // Of one that is gone already there is nothing to look up before.
         let gone = came_back(Back::Store, None);
@@ -364,7 +365,7 @@ mod tests {
         );
         // Nor is one Windows says it keeps.
         for back in [Back::Here, Back::Store] {
-            let said = comes_back(back, None);
+            let said = comes_back(back, None, Some(true));
             assert!(said.contains("Windows may refuse") && said.contains("Microsoft Store"));
             assert!(!said.contains("can put it back"));
         }
@@ -488,9 +489,9 @@ mod tests {
 
     #[test]
     fn a_try_is_said_as_one() {
-        assert!(comes_back(Back::Store, None).contains("can try"));
+        assert!(comes_back(Back::Store, None, Some(true)).contains("can try"));
         for left in [None, Some(LeftStore::Told), Some(LeftStore::Seen)] {
-            let said = comes_back(Back::Nowhere, left);
+            let said = comes_back(Back::Nowhere, left, Some(left.is_some()));
             assert!(
                 !said.contains("can try") && !said.contains("may still have it"),
                 "{said}"
@@ -498,9 +499,9 @@ mod tests {
             // Nobody gives out an installer of what only the Store had.
             assert_eq!(said.contains("installer"), left.is_none(), "{said}");
         }
-        let seen = comes_back(Back::Nowhere, Some(LeftStore::Seen));
+        let seen = comes_back(Back::Nowhere, Some(LeftStore::Seen), Some(true));
         assert!(seen.contains("wasn't in the Microsoft Store any more when we last looked"));
-        let told = comes_back(Back::Nowhere, Some(LeftStore::Told));
+        let told = comes_back(Back::Nowhere, Some(LeftStore::Told), Some(true));
         assert!(told.contains("Microsoft says"));
     }
 

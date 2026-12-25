@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Id, Rect, Ui, pos2, vec2};
-use mcl_debloat::apps::{App, Size};
+use mcl_debloat::apps::{App, LeftStore, Size, left_store};
 
 use super::question::{self, Answer, Question};
 use super::removed::{COLS, Just, List};
@@ -80,8 +80,8 @@ enum Doing {
     Looking,
     Asking(usize),
     Removing(usize),
-    /// Putting back the app of this name.
-    PuttingBack(String),
+    /// Putting back the app of this name, and how it is known that the Store doesn't have it any more.
+    PuttingBack(String, Option<LeftStore>),
 }
 
 pub struct Removing {
@@ -189,7 +189,8 @@ impl Removing {
             (3, "notback") => {
                 let at = self.past.iter().find(|p| p.info.name == "Rain Radio");
                 if let Some(p) = at.cloned() {
-                    self.put_back(ctx, p.at, p.info.name);
+                    let family = p.info.family.unwrap_or_default();
+                    self.put_back(ctx, p.at, p.info.name, &family);
                 }
             }
             _ => {}
@@ -324,8 +325,8 @@ impl Removing {
                 return true;
             }
             News::PutBack(done, past) => {
-                if let (Err(why), Doing::PuttingBack(name)) = (done, did) {
-                    self.note = Some(words::not_back(&name, &why));
+                if let (Err(why), Doing::PuttingBack(name, left)) = (done, did) {
+                    self.note = Some(words::not_back(&name, left, &why));
                 }
                 self.take(past);
                 return true;
@@ -401,10 +402,12 @@ impl Removing {
         }
     }
 
-    /// Tries to put the app `name` back.
-    fn put_back(&mut self, ctx: &egui::Context, at: At, name: String) {
+    /// Tries to put the app `name` of `family` back.
+    fn put_back(&mut self, ctx: &egui::Context, at: At, name: String, family: &str) {
         if self.closed.is_none() && self.worker.start(ctx, Order::PutBack(at)) {
-            (self.note, self.doing) = (None, Doing::PuttingBack(name));
+            let (package, by) = family.rsplit_once('_').unwrap_or_default();
+            let left = left_store(package, by);
+            (self.note, self.doing) = (None, Doing::PuttingBack(name, left));
         }
     }
 
@@ -418,7 +421,7 @@ impl Removing {
                  the result is here afterwards.",
                 apps_text(*n)
             ),
-            Doing::PuttingBack(name) => format!("Putting {name} back..."),
+            Doing::PuttingBack(name, _) => format!("Putting {name} back..."),
         })
     }
 
@@ -539,7 +542,7 @@ impl Removing {
         if button(ui, r, &mut right, "return", "Put back", false, at.is_some())
             && let (Some(e), Some(at)) = (to, at)
         {
-            self.put_back(&ctx, at, e.name.clone());
+            self.put_back(&ctx, at, e.name.clone(), &e.family);
         }
         let said = self
             .at_work()

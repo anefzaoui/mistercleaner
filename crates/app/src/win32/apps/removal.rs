@@ -297,7 +297,7 @@ mod tests {
             (false, false, Back::Nowhere),
         ] {
             let mut p = package();
-            p.from_store = store;
+            p.from_store = Some(store);
             let i = info(p, kept);
             assert_eq!((i.back, i.needed), (back, false));
         }
@@ -305,7 +305,7 @@ mod tests {
         let gone = Package {
             name: "Microsoft.MSPaint".into(),
             publisher_id: "8wekyb3d8bbwe".into(),
-            from_store: true,
+            from_store: Some(true),
             ..package()
         };
         assert_eq!(info(gone.clone(), false).back, Back::Nowhere);

@@ -326,7 +326,7 @@ fn packages() -> Vec<Package> {
             } else {
                 Signed::Other
             },
-            from_store: !shown.starts_with("Night"),
+            from_store: Some(!shown.starts_with("Night")),
             place: Place::Elsewhere,
             // One that something else adds to, to show an app that stays.
             additions: match shown {
