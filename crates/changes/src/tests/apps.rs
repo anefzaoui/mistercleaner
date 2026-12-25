@@ -796,6 +796,7 @@ fn an_app_not_removed_that_is_gone_has_its_way_back() {
 
 /// One batch with a file, a value of the registry that Windows couldn't put on the disk, and an app,
 /// then the power goes: each is judged by its own kind, and none holds another back.
+/// A guard, not a fault that was found.
 #[test]
 fn a_cut_after_a_file_a_value_and_an_app_is_judged_by_kind() {
     for went in [false, true] {
@@ -819,7 +820,7 @@ fn a_cut_after_a_file_a_value_and_an_app_is_judged_by_kind() {
             },
             removal,
         ];
-        let (mut engine, _) = theirs(&env);
+        let (engine, _) = theirs(&env);
         let preview = engine.preview("Test", changes);
         for i in preview.items() {
             assert_eq!(i.action, Action::Apply, "{}", i.text());
