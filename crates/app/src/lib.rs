@@ -26,6 +26,7 @@ mod own_changes;
 mod own_places;
 mod pages;
 mod prefs;
+mod registry;
 mod startup;
 mod text;
 mod theme;

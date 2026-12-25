@@ -5,10 +5,10 @@
 
 use mcl_changes::{NamedValue, RegValue};
 
-use crate::text::{is_clean, low, may_mean_another, program_paths, text, unquoted, within};
+use crate::text::{is_clean, low, may_mean_another, text, unquoted, within};
 use crate::{Doubt, Pc, There};
 
-/// The variables that mean the same for every account.
+/// The variables that Windows sets itself and that mean the same for every account.
 const FOR_ALL: [&str; 12] = [
     "systemroot",
     "windir",
@@ -24,13 +24,22 @@ const FOR_ALL: [&str; 12] = [
     "public",
 ];
 
+/// The endings of what Windows starts by exactly the name that is written. For another name it may
+/// look for more files than are asked for here: `sync` can be `sync.cmd`.
+const PROGRAMS: [&str; 8] = ["exe", "com", "bat", "cmd", "scr", "pif", "lnk", "msc"];
+
 /// Folders that Windows has or may have, wherever they are, besides those named `Windows...` and
-/// `Microsoft...`.
-const OF_WINDOWS: [&str; 5] = [
+/// `Microsoft...`. "IIS" holds Microsoft's additions to the web server, as its documentation says.
+/// "RUXIM" is a folder of Windows Update's: Microsoft names only the files in it (KB5001716).
+const OF_WINDOWS: [&str; 9] = [
+    "dvd maker",
+    "hyper-v",
+    "iis",
     "internet explorer",
     "modifiablewindowsapps",
     "msbuild",
     "reference assemblies",
+    "ruxim",
     "uninstall information",
 ];
 
@@ -70,6 +79,14 @@ impl Named {
             doubt: Some(Doubt::NotUnderstood),
             ..Named::default()
         }
+    }
+
+    /// Whether it names a program with its ending.
+    pub fn has_program_ending(&self) -> bool {
+        self.paths.iter().any(|path| {
+            path.rsplit_once('.')
+                .is_some_and(|(_, end)| PROGRAMS.iter().any(|p| end.eq_ignore_ascii_case(p)))
+        })
     }
 
     /// What a value holds, whatever its name is.
@@ -166,10 +183,12 @@ impl Named {
             named.paths.push(text.to_owned());
         }
         named.paths.extend(files.iter().map(|f| (*f).to_owned()));
-        // A program whose ending isn't written can end at every blank.
+        // A program whose ending isn't written can end at every blank: `C:\Tools\sync job.exe` is
+        // `sync.cmd` with an argument too.
         let last = text.rfind('\\').unwrap_or(0);
         for (at, _) in text.match_indices(char::is_whitespace) {
-            named.near.push(format!("{}.exe", &text[..at]));
+            let ends = PROGRAMS.iter().map(|end| format!("{}.{end}", &text[..at]));
+            named.near.extend(ends);
             if at > last && files.is_empty() {
                 named.near.push(text[..at].to_owned());
             }
@@ -244,6 +263,8 @@ pub(crate) struct Judge<'a> {
     pub pc: &'a dyn Pc,
     /// The entry is everyone's: a variable of the account that scans says nothing about it.
     pub everyones: bool,
+    /// The entry goes with the account to other PCs: what is missing here may be there.
+    pub roams: bool,
 }
 
 impl Judge<'_> {
@@ -257,6 +278,7 @@ impl Judge<'_> {
         more: &[Doubt],
     ) -> Result<Option<Doubt>, Stays> {
         let mut doubts = more.to_vec();
+        doubts.extend(self.roams.then_some(Doubt::Roaming));
         let mut proven = 0;
         for one in named {
             doubts.extend(one.doubt);
@@ -296,14 +318,7 @@ impl Judge<'_> {
     /// Every spelling `written`, a path or a command line, can mean. None when it has a variable
     /// that nobody knows, or in everyone's entry one that isn't the same for every account.
     fn spellings(&self, written: &str) -> Vec<String> {
-        let odd = written.matches('%').count() > 1
-            && self.everyones
-            && written
-                .split('%')
-                .skip(1)
-                .step_by(2)
-                .any(|name| !FOR_ALL.contains(&name.to_lowercase().as_str()));
-        if odd {
+        if self.everyones && !only_windows_variables(written) {
             return Vec::new();
         }
         let two = self.pc.two_views();
@@ -344,8 +359,17 @@ impl Judge<'_> {
         };
         let doubts = self.spellings(path);
         let doubts = doubts.iter().filter_map(|s| doubt_of(s, &low(&windows)));
-        doubts.min()
+        // Another variable is known as it was when this program started, not as it is now.
+        let old = (!only_windows_variables(path)).then_some(Doubt::NotUnderstood);
+        doubts.chain(old).min()
     }
+}
+
+/// Whether every variable in `written` is one of [`FOR_ALL`].
+fn only_windows_variables(written: &str) -> bool {
+    let mut names = written.split('%').skip(1).step_by(2);
+    written.matches('%').count() < 2
+        || names.all(|name| FOR_ALL.contains(&name.to_lowercase().as_str()))
 }
 
 /// What speaks against `path`, whole and with its variables filled in; `windows`: Windows' folder
@@ -381,14 +405,20 @@ fn can_be_windows_own(path: &str) -> bool {
     })
 }
 
-/// The folders of the programs `command` can start; none when one of them is at its drive's top.
-pub(crate) fn folders(command: &str, pc: &dyn Pc) -> Option<Vec<String>> {
-    let folder = |path: &str| {
+/// Whether `path` is in a folder for temporary files, or is one.
+pub(crate) fn is_temporary(path: &str, pc: &dyn Pc) -> bool {
+    let path = low(&pc.expand(path));
+    path.split('\\').any(|part| part == "temp" || part == "tmp")
+}
+
+/// The folders that `paths` are in; none when one of them is at its drive's top.
+pub(crate) fn folders(paths: &[String], pc: &dyn Pc) -> Option<Vec<String>> {
+    let folder = |path: &String| {
         let folder = crate::text::folder_of(path)?;
         // `%SystemDrive%` is a drive's top too.
         (pc.expand(folder).trim_end_matches('\\').len() > 2).then(|| folder.to_owned())
     };
-    program_paths(command).into_iter().map(folder).collect()
+    paths.iter().map(folder).collect()
 }
 
 /// The path that is all of `text`, quotes aside: none when there is more, or no telling.
