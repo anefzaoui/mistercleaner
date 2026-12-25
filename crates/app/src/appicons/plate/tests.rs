@@ -128,3 +128,16 @@ fn a_plate_never_has_its_glyphs_own_colour() {
         assert_eq!(shown, (ours.to_array(), solid(WHITE)));
     }
 }
+
+#[test]
+fn the_picture_made_for_light_places_comes_first_in_the_light_look() {
+    let app = App::new("#0063B1")
+        .glyph(PLATED, WHITE)
+        .glyph(UNPLATED, WHITE)
+        .glyph(LIGHT_UNPLATED, BLACK);
+    let shown = corner_and_middle(&app.shown(false));
+    assert_eq!(shown, (NOTHING, solid(BLACK)));
+    // And never in the dark look, where the other one is there.
+    let shown = corner_and_middle(&app.shown(true));
+    assert_eq!(shown, (NOTHING, solid(WHITE)));
+}
