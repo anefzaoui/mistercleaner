@@ -215,6 +215,10 @@ Phase E, the classic cleaner's features done properly:
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
   - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
+    - 📋 Small points left: two entries whose uninstallers are both too long to read count as the same one; an entry in both views whose name differs only in letter case is matched by our own rule, not Windows'; the buttons that stay off have no click test of their own on this page; the spec doesn't say yet where an uninstaller named without a folder is looked for
+  - 🔄 Uninstall starts the selected program's own uninstaller, with a question before every start
+    - ✅ The rules for what is started, and when nothing is
+    - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; closed in every build until it is proven in test machines
   - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share

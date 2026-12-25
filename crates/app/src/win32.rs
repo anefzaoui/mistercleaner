@@ -34,6 +34,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// Starting a program's own uninstaller (#21), in a file of its own too.
+pub mod uninstaller;
 
 use crate::fit::Px;
 use crate::prefs::PersonsFile;

@@ -1,7 +1,7 @@
 //! The Uninstall page run headless with made-up programs.
 
 use super::*;
-use crate::text::take_drawn;
+use crate::text::{Seen, take_drawn};
 use egui::{Context, Event, RawInput};
 
 const SIZE: (f32, f32) = (1008.0, 669.0);
@@ -9,11 +9,22 @@ const SIZE: (f32, f32) = (1008.0, 669.0);
 const WIDE: (f32, f32) = (1400.0, 669.0);
 
 /// One frame of the page; the texts it drew.
-fn frame(ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
+pub(super) fn frame(ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
     frame_in(SIZE, ctx, st, events)
 }
 
 fn frame_in(size: (f32, f32), ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
+    let drawn = seen_in(size, ctx, st, events);
+    drawn.into_iter().map(|s| s.text).collect()
+}
+
+/// One frame of the page in a window of this size: what it drew, and where.
+pub(super) fn seen_in(
+    size: (f32, f32),
+    ctx: &Context,
+    st: &mut State,
+    events: Vec<Event>,
+) -> Vec<Seen> {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0, size.1))),
         events,
@@ -24,7 +35,7 @@ fn frame_in(size: (f32, f32), ctx: &Context, st: &mut State, events: Vec<Event>)
     take_drawn();
     let mut out = ctx.run_ui(input, |ui| uninstall(ui, area, st));
     out.textures_delta.clear();
-    take_drawn().into_iter().map(|s| s.text).collect()
+    take_drawn()
 }
 
 fn shown(which: &str) -> (Context, State) {
@@ -239,6 +250,32 @@ fn an_icon_not_read_yet_is_awaited_and_one_not_read_in_time_is_drawn() {
     assert!(st.icon(id).is_none());
     st.stands = Some(Stands::Late);
     assert_eq!(st.icon(id).unwrap().name, st.cell(id, 0));
+}
+
+/// Rows that stay after a reading that gave none are told to be older, until one gives them again. A
+/// reading that ended after its list, while the icons were looked at, leaves nothing old.
+#[test]
+fn rows_of_an_earlier_reading_are_told_to_be_older() {
+    const OLDER: &str = ". An older list: it couldn't be read again. Press F5 to try again";
+    let (_, mut st) = shown("1");
+    for stands in [Stands::Late, Stands::Failed] {
+        st.stands = Some(stands);
+        assert!(!st.count().contains("older"), "{stands:?}");
+        st.told = false;
+        assert!(st.count().ends_with(OLDER), "{stands:?}");
+        st.rows(demo::uninstall().0);
+        assert!(!st.count().contains("older"), "{stands:?}");
+    }
+    st.told = false;
+    st.stands = Some(Stands::Reading);
+    assert!(!st.count().contains("older"));
+    // An empty page says it in its own words.
+    st.stands = Some(Stands::Late);
+    st.rows(crate::tools::uninstall::Listed::default());
+    st.told = false;
+    assert!(!st.count().contains("older"));
+    // On the page itself.
+    assert!(shown("old").1.summary.ends_with(OLDER));
 }
 
 /// More than is read, and entries that can't be, are told above the list.

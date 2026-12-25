@@ -1,7 +1,7 @@
 //! What Tools' list pages share: when a list is read, the strip and the frame around the page, the
 //! buttons that are off, a line of text. Measured on the reference's Tools pages.
 
-use egui::{Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+use egui::{Color32, Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 
 use crate::metrics::Place;
 use crate::pages::custom::px;
@@ -18,9 +18,16 @@ pub struct Due {
     /// The last frame the page was drawn in, and whether the window had the focus in it.
     seen: Option<u64>,
     focused: bool,
+    /// Something the page did may have changed what the list shows.
+    asked: bool,
 }
 
 impl Due {
+    /// The list is read again in the next frame.
+    pub fn ask(&mut self) {
+        self.asked = true;
+    }
+
     /// Whether the list is to be read in this frame.
     pub fn now(&mut self, ui: &Ui) -> bool {
         let frame = ui.ctx().cumulative_frame_nr();
@@ -28,7 +35,13 @@ impl Due {
         let opened = self.seen.is_none_or(|n| n + 1 < frame);
         let back = focused && !self.focused;
         (self.seen, self.focused) = (Some(frame), focused);
-        opened || back || asked
+        opened || back || asked || std::mem::take(&mut self.asked)
+    }
+
+    /// Tests: whether the next frame reads the list, asked for by the page itself.
+    #[cfg(test)]
+    pub fn is_asked(&self) -> bool {
+        self.asked
     }
 
     /// Tests: as if the page had been drawn in the frame before, so nothing is due.
@@ -118,22 +131,39 @@ pub fn button(ui: &mut Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bo
 
 /// `words` as [`aside`], said by a screen reader when they change.
 pub fn told(ui: &mut Ui, id: Id, r: Rect, y: f32, words: &str) {
-    aside(ui, r, y, words);
+    live(ui, id, r, y, words, theme::get().panel_dim);
+}
+
+/// [`told`] for what just happened: in the ink of the list. Where it ends.
+pub fn news(ui: &Ui, id: Id, r: Rect, y: f32, words: &str) -> f32 {
+    live(ui, id, r, y, words, theme::get().panel_text)
+}
+
+fn live(ui: &Ui, id: Id, r: Rect, y: f32, words: &str, ink: Color32) -> f32 {
+    let end = column(ui, r, y, words, ink);
     let p = Place::new(r);
-    let lines = wrap(ui, words, 117.0).len() as f32;
-    let at = Rect::from_min_size(pos2(p.right(880.0), p.y(y)), vec2(117.0, 14.0 * lines));
+    let at = Rect::from_min_size(pos2(p.right(880.0), p.y(y)), vec2(117.0, end - y));
     ui.interact(at, id, Sense::hover())
         .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, words));
     ui.ctx()
         .accesskit_node_builder(id, |b| b.set_live(accesskit::Live::Polite));
+    end
 }
 
 /// `words` in the column of the buttons, from `y` down.
 pub fn aside(ui: &Ui, r: Rect, y: f32, words: &str) {
-    let c = theme::get();
+    column(ui, r, y, words, theme::get().panel_dim);
+}
+
+/// Where the words end.
+fn column(ui: &Ui, r: Rect, y: f32, words: &str, ink: Color32) -> f32 {
+    /// How far a line is from the next.
+    const LINE: f32 = 14.0;
     let p = Place::new(r);
-    for (i, line) in wrap(ui, words, 117.0).iter().enumerate() {
-        let at = pos2(p.right(880.0), p.y(y + 14.0 * i as f32));
-        text::draw(ui, at, line, UI, c.panel_dim, c.page_bg);
+    let lines = wrap(ui, words, 117.0);
+    for (i, line) in lines.iter().enumerate() {
+        let at = pos2(p.right(880.0), p.y(y + LINE * i as f32));
+        text::draw(ui, at, line, UI, ink, theme::get().page_bg);
     }
+    y + LINE * lines.len() as f32
 }
