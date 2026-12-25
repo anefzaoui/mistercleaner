@@ -12,7 +12,7 @@
 //!    (`%TEMP%`, `*`, `~`), nothing follows a link to somewhere else unless the method says so.
 //!    A path is absolute; a relative one is an [`ErrorKind::Invalid`] error.
 //! 2. **All or nothing where it can be.** A method that fails leaves its target as it found it,
-//!    except where it says otherwise ([`System::reg_delete_key`] and [`System::delete_tree`] may
+//!    except where it says otherwise ([`System::reg_delete_key_as`] and [`System::delete_tree`] may
 //!    stop partway; the engine checks what is left).
 //! 3. **Reads say "missing" with `Ok(None)`**, never with an error: [`ErrorKind::NotFound`] is
 //!    for a method that needs its target to exist.
@@ -68,8 +68,8 @@
 //!    checks the top against the id it is given.
 //! 6. The registry: each part of a key opened with `REG_OPTION_OPEN_LINK` and a link refused;
 //!    [`System::reg_export_key`] fails whole on anything it can't read and records class,
-//!    volatile flag and SDDL; [`System::reg_delete_key`] is recursive, deepest first, never
-//!    `RegDeleteTreeW`; [`System::reg_import_key`] restores class, volatile flag and SDDL.
+//!    volatile flag and SDDL; [`System::reg_delete_key_as`] is recursive, deepest first, each key
+//!    compared right before it goes, never `RegDeleteTreeW`; [`System::reg_import_key`] restores class, volatile flag and SDDL.
 //! 7. [`System::remove_package`] runs only an `HKLM` `QuietUninstallString`, split by
 //!    `CommandLineToArgvW`, whose program is an absolute path that exists, never through a
 //!    shell.
@@ -296,13 +296,22 @@ pub trait System {
     /// exactly.
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
-    /// Removes a key and everything under it, in the key's view: a recursive delete that opens
-    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW` with `DELETE` access, then
-    /// `NtDeleteKey` on that handle, deepest first), so a symbolic link subkey is removed as a
-    /// link and its target is never entered.
-    /// Not `RegDeleteTreeW`, which follows link subkeys. It may stop partway on an error; the
-    /// engine compares what is left with the export.
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
+    /// Whether [`System::reg_import_key`] could make `key` again as `tree` (its export) says, were it gone:
+    /// this program may make a key at its place, give each its owner, and go on with each under the
+    /// permissions it then has, as the next try after a cut import has to. Windows lets an account remove keys that it couldn't make again: one that
+    /// belongs to the Administrators, for a program that isn't an administrator's. Nothing is written.
+    fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool>;
+
+    /// Removes a key and everything under it, in the key's view, as long as it is what `saved` (its
+    /// export) says: a recursive delete that opens each subkey with `REG_OPTION_OPEN_LINK` and
+    /// deletes it by its handle (`NtDeleteKey`), deepest first. Right before each key goes, its
+    /// values are read again on that handle, and a subkey that isn't in the export, a link among them,
+    /// stops it: what another program wrote meanwhile is in no copy. A subkey that is gone by then is
+    /// no reason to stop.
+    /// [`ErrorKind::Changed`] only when nothing was removed; stopped later, or by an error of
+    /// Windows, it is another kind, and the engine compares what is left with the export.
+    /// Not `RegDeleteTreeW`, which follows link subkeys.
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()>;
 
     /// Writes an exported tree back at `key`: creates each key that is missing (`RegCreateKeyExW`
     /// with the tree's class, `REG_OPTION_VOLATILE` for a volatile one, and its security
@@ -312,7 +321,12 @@ pub trait System {
     /// descriptor too, where it differs; its class and volatility can't change. After an import of
     /// an export into a key that is missing, the key is exactly the export; after a retry of one
     /// that stopped partway, too, but for those two.
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
+    ///
+    /// With `new` the key has to be made: when one is there (`RegCreateKeyExW` says whether it made
+    /// it), it is [`ErrorKind::AlreadyExists`] and nothing is written in it. The same goes for each key
+    /// below it: one that another program made meanwhile is [`ErrorKind::Changed`], what was made before it
+    /// stays.
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()>;
 
     /// Puts on the disk what was written at `key` or removed there (`RegFlushKey`, which writes the
     /// hive the key is in; where the key is gone, on the nearest one above it). Windows does it by
@@ -476,14 +490,17 @@ pub trait System {
     ///    [`ErrorKind::Changed`].
     ///    Its extra streams are opened alone too, until it has moved: one that a program has open is
     ///    [`ErrorKind::InUse`], and a list of them that can't be read is an error.
+    ///    Without `database`, its first bytes are read on the same handle, and one that starts like a
+    ///    database is [`ErrorKind::Changed`]: it may have files beside it that belong to it. One whose
+    ///    first bytes can't be read is an error.
     /// 3. It is moved into the folder of `to` as [`System::move_path`] says (`into`, no link on
     ///    the way, nothing written over).
     /// 4. With `lock`, it gets these rights; then its names are counted again, and one that has
     ///    more now gets `security` back: another name's rights aren't ours to change. If the lock
     ///    fails it goes back to its place, and if that fails too it is held [`Taken::Unlocked`].
     ///
-    /// Nothing slow happens while the file is open: no flush, no content read, no path walked that
-    /// could be walked before.
+    /// Nothing slow happens while the file is open: no flush, no content read but those first bytes,
+    /// no path walked that could be walked before.
     #[allow(clippy::too_many_arguments)]
     fn take_file(
         &mut self,
@@ -493,6 +510,7 @@ pub trait System {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
@@ -511,7 +529,10 @@ pub trait System {
     ///    `POSIX_SEMANTICS` where the system has it), deepest first, the top last.
     ///
     /// May stop partway (an item in use); the next purge goes on.
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// Answers with the bytes that frees: a file counts with its size when the name that goes is its
+    /// last one, read on the handle that deletes it.
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64>;
 
     /// Deletes a held folder for good, itself and nothing in it: [`ErrorKind::AlreadyExists`],
     /// nothing deleted, when something is in it. The deletion says so, not a look before it (a
@@ -530,13 +551,29 @@ pub trait System {
     /// opened and checked against `expected` as [`System::move_path`] says, its link count read
     /// from the same handle: more than one is [`ErrorKind::Changed`] (emptying it would empty
     /// the others). The file, its identity, rights and attributes stay.
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// Its size and last write time, read from the same handle, must be `copied`'s, else it is
+    /// [`ErrorKind::Changed`]: what was written since its copy is in no copy. No other program can
+    /// write it meanwhile, but for one that has it open for writing already (a program's own log):
+    /// what that one writes between this look and the emptying is lost.
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()>;
 
     /// Writes a copy's content back into the file at `to` (the same file: identity, rights and
     /// links stay), then sets its length and last write time to the copy's: the undo of a
     /// truncation. `to` is opened and checked against `expected` as [`System::move_path`]
     /// says, its link count too, and written through that handle.
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// With `empty` it must still be empty, else it is [`ErrorKind::Changed`] and nothing is written.
+    /// The handle lets no other program write; a file that one has open for writing is
+    /// [`ErrorKind::InUse`], and so is one of which another program locked a part: then some of the
+    /// content may be written already. [`ErrorKind::Changed`] is said only before the first write.
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()>;
 
     // ---- Services ----
 

@@ -141,7 +141,11 @@ pub struct Theme {
     pub group_text: Color32,
     pub item_on: Color32,
     pub item_off: Color32,
+    /// An item that isn't built yet: it can't be ticked.
+    pub item_unbuilt: Color32,
     pub box_border: Color32,
+    /// A choice's circle or check box on the page's own background, not in the list.
+    pub choice_border: Color32,
     pub box_fill: Color32,
     pub tick: Color32,
     /// A list's selected item, and its text.
@@ -191,6 +195,8 @@ pub struct Theme {
     pub action_text: Color32,
     pub action_off_bg: Color32,
     pub action_off_text: Color32,
+    /// The button that deletes for good: its words and its border, on a button's own background.
+    pub delete: Color32,
     /// Analyze's progress bar: what is done, and the rest.
     pub progress: Color32,
     pub progress_track: Color32,
@@ -248,7 +254,9 @@ pub static LIGHT: Theme = Theme {
     group_text: rgb(0x136DEC),
     item_on: rgb(0x000000),
     item_off: rgb(0x6D6D6D),
+    item_unbuilt: rgb(0x8A8A8A),
     box_border: rgb(0xE1DFDF),
+    choice_border: rgb(0x767676),
     box_fill: rgb(0xFFFFFF),
     tick: rgb(0x000000),
     select: rgb(0x0078D7),
@@ -289,6 +297,7 @@ pub static LIGHT: Theme = Theme {
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0xD2D2D2),
     action_off_text: rgb(0x363636),
+    delete: rgb(0xA51414),
     // The reference's progress bar while it analyzes.
     progress: rgb(0x6FCC9F),
     progress_track: rgb(0xF7F3F7),
@@ -343,7 +352,9 @@ pub static DARK: Theme = Theme {
     group_text: rgb(0x5EA2FF),
     item_on: rgb(0xE8E8E8),
     item_off: rgb(0x9A9A9A),
+    item_unbuilt: rgb(0x7C7C7C),
     box_border: rgb(0x7A7A7A),
+    choice_border: rgb(0x7A7A7A),
     box_fill: rgb(0x1E1E1E),
     tick: rgb(0xE8E8E8),
     select: rgb(0x006CC1),
@@ -381,6 +392,7 @@ pub static DARK: Theme = Theme {
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0x3A3A3A),
     action_off_text: rgb(0x9A9A9A),
+    delete: rgb(0xFF9C94),
     progress: rgb(0x4CAF84),
     progress_track: rgb(0x2E2E2E),
     health_ring: rgb(0x2C3B52),
@@ -531,6 +543,7 @@ mod tests {
             ("hint", t.text_dim, t.content_bg),
             ("disabled button", t.action_off_text, t.action_off_bg),
             ("disabled flat button", t.text_dim, t.button_off_bg),
+            ("item, not built", t.item_unbuilt, t.left_bg),
             ("check box border", t.box_border, t.left_bg),
             ("tick", t.tick, t.box_fill),
             ("scroll bar arrow", t.arrow, t.track),
@@ -548,6 +561,17 @@ mod tests {
         // The scroll bar's thumb on its track: 2:1 (the reference's light one has 1.3:1).
         let r = contrast(t.thumb, t.track);
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
+    }
+
+    /// The outline of a choice that isn't chosen is all there is of it: 3:1 in both themes.
+    #[test]
+    fn a_choice_not_chosen_can_be_seen() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, bg) in [("page", t.content_bg), ("inside", t.box_fill)] {
+                let r = contrast(t.choice_border, bg);
+                assert!(r >= 3.0, "{name}, {what}: {r:.2}:1");
+            }
+        }
     }
 
     /// The lists' states (#112, #111), in both themes, with our own colours: text reads at 4.5:1
@@ -587,17 +611,22 @@ mod tests {
                 assert!(r >= want, "{name} {what}, hovered: {r:.3}:1 < {want:.3}:1");
             }
             for (what, fg, bg, min) in [
+                ("item, not built", t.item_unbuilt, t.left_bg, 3.0),
+                ("item, not built, hovered", t.item_unbuilt, t.row_hover, 3.0),
                 ("arrow, hovered", t.arrow, t.arrow_hot_bg, 3.0),
                 ("arrow, held", t.arrow_press, t.arrow_press_bg, 3.0),
                 ("thumb, hovered", t.thumb_hot, t.track, 2.0),
                 ("thumb, held", t.thumb_press, t.track, 2.0),
                 // #111: the column headers' titles and the sort chevron on each state.
+                ("delete for good", t.delete, t.button_bg, 4.5),
+                ("delete for good, hovered", t.delete, t.button_hover_bg, 4.5),
                 ("header title, hovered", t.panel_text, t.header_hot, 4.5),
                 ("header title, held", t.panel_text, t.header_press, 4.5),
                 ("header title, sorted", t.panel_text, t.header_sorted, 4.5),
                 ("Tools header title, hovered", t.text, t.header_hot, 4.5),
                 ("Tools header title, held", t.text, t.header_press, 4.5),
                 ("Tools header title, sorted", t.text, t.header_sorted, 4.5),
+                ("Tools link", t.panel_text, t.page_bg, 4.5),
                 ("sort chevron, sorted", t.sort_arrow, t.header_sorted, 3.0),
                 ("sort chevron, hovered", t.sort_arrow, t.header_hot, 3.0),
                 ("sort chevron, held", t.sort_arrow, t.header_press, 3.0),

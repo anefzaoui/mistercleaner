@@ -105,21 +105,30 @@ pub fn start(data: &Path, dark: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The session's description for the report.
-fn session(dark: Option<bool>) -> Session {
-    let install = if mcl_ipc::is_portable() {
+/// How this copy came here, for the report. A test version (`-pre.N`) is a folder unpacked from a
+/// zip: nothing installed it.
+fn install(portable: bool, debug: bool, test_version: bool) -> &'static str {
+    if portable {
         "A portable copy"
-    } else if cfg!(debug_assertions) {
+    } else if debug {
         "Built from source (debug)"
+    } else if test_version {
+        "Test version"
     } else {
         "Installed"
-    };
+    }
+}
+
+/// The session's description for the report.
+fn session(dark: Option<bool>) -> Session {
+    let version = mcl_version::Version::current();
+    let portable = mcl_ipc::is_portable();
     Session {
-        version: mcl_version::Version::current().display(),
+        version: version.display(),
         commit: option_env!("MCL_COMMIT")
             .unwrap_or("not recorded")
             .to_owned(),
-        install: install.to_owned(),
+        install: install(portable, cfg!(debug_assertions), version.is_pre()).to_owned(),
         os: "Windows".to_owned(),
         os_version: crate::win32::windows_version(),
         arch: std::env::consts::ARCH.to_owned(),
@@ -157,10 +166,11 @@ type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
 /// the monitor names them from local files only.
 fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
     Panic {
-        message: info
-            .payload_as_str()
-            .unwrap_or("(a panic without a message)")
-            .to_owned(),
+        message: crate::caught::unquoted(
+            info.payload_as_str()
+                .unwrap_or("(a panic without a message)"),
+        )
+        .into_owned(),
         location: info.location().map(|l| l.to_string()).unwrap_or_default(),
         thread: std::thread::current()
             .name()
@@ -681,6 +691,18 @@ fn follow(
 mod tests {
     use super::*;
 
+    /// The report says how the copy came here, and never "installed" of one that wasn't.
+    #[test]
+    fn how_a_copy_came_here() {
+        assert_eq!(install(false, false, false), "Installed");
+        assert_eq!(install(false, false, true), "Test version");
+        for test_version in [false, true] {
+            assert_eq!(install(true, false, test_version), "A portable copy");
+            let built = install(false, true, test_version);
+            assert_eq!(built, "Built from source (debug)");
+        }
+    }
+
     const FREEZE: u64 = FREEZE_AFTER.as_millis() as u64;
     const STEP: u64 = TICK.as_millis() as u64;
 
@@ -764,7 +786,8 @@ mod tests {
     }
 
     /// The hook records a panic nothing catches (its message, place and thread, no backtrace)
-    /// and the panic goes on; one caught by caught.rs is only logged.
+    /// and the panic goes on; one caught by caught.rs is only logged. Neither keeps the text the
+    /// message quotes.
     #[test]
     fn the_panic_hook_records_the_panic() {
         static SEEN: std::sync::Mutex<Vec<Panic>> = std::sync::Mutex::new(Vec::new());
@@ -783,12 +806,15 @@ mod tests {
         std::panic::set_hook(hook(record, caught));
         let ended = std::thread::Builder::new()
             .name("hook-test".into())
-            .spawn(|| panic!("hook test 7d1f: on purpose"))
+            .spawn(|| panic!("hook test 7d1f: byte index 3 is not a char boundary of `Zoé.txt`"))
             .unwrap()
             .join();
         let answered = std::thread::Builder::new()
             .name("hook-test-caught".into())
-            .spawn(|| crate::caught::catch(|| panic!("hook test 7d1f: caught")).is_err())
+            .spawn(|| {
+                let work = || panic!("hook test 7d1f: caught, when slicing `Zoé.txt`");
+                crate::caught::catch(work).is_err()
+            })
             .unwrap()
             .join();
         let _ = std::panic::take_hook();
@@ -796,7 +822,8 @@ mod tests {
         assert_eq!(answered.ok(), Some(true), "the caught panic wasn't caught");
         let seen = SEEN.lock().unwrap();
         assert_eq!(seen.len(), 1, "{seen:?}");
-        assert_eq!(seen[0].message, "hook test 7d1f: on purpose");
+        let left_out = "hook test 7d1f: byte index 3 is not a char boundary of `(left out)`";
+        assert_eq!(seen[0].message, left_out);
         assert_eq!(seen[0].thread, "hook-test");
         assert!(
             seen[0].location.contains("crash.rs"),
@@ -807,6 +834,8 @@ mod tests {
         let caught = CAUGHT.lock().unwrap();
         assert_eq!(caught.len(), 1, "{caught:?}");
         assert_eq!(caught[0].thread, "hook-test-caught");
+        let left_out = "hook test 7d1f: caught, when slicing `(left out)`";
+        assert_eq!(caught[0].message, left_out);
     }
 
     #[test]

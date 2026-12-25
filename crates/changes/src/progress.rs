@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::system::{RestorePoint, SysError};
@@ -34,6 +34,18 @@ pub struct RunProgress {
     /// comes before the changes start or is refused, never lost in between.
     state: AtomicU8,
     stop: AtomicBool,
+    /// How many changes were dealt with, and of how many.
+    done: AtomicUsize,
+    of: AtomicUsize,
+}
+
+/// One change being dealt with: counted when it is over, however it ends.
+pub(crate) struct One<'a>(&'a RunProgress);
+
+impl Drop for One<'_> {
+    fn drop(&mut self) {
+        self.0.done.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 const CANCELLED: u8 = 0x80;
@@ -75,6 +87,28 @@ impl RunProgress {
                 (RunStage::from(s) != RunStage::Changing).then_some(s | CANCELLED)
             })
             .is_ok()
+    }
+
+    /// How many changes were looked at, made, undone or deleted for good so far, and of how many:
+    /// each piece of work counts from 0. For a page to read at every frame.
+    pub fn counted(&self) -> (usize, usize) {
+        let of = self.of.load(Ordering::SeqCst);
+        (self.done.load(Ordering::SeqCst).min(of), of)
+    }
+
+    pub(crate) fn count_from_0(&self, of: usize) {
+        self.done.store(0, Ordering::SeqCst);
+        self.of.store(of, Ordering::SeqCst);
+    }
+
+    /// So many are dealt with, whatever became of them.
+    pub(crate) fn count_is(&self, done: usize) {
+        self.done.store(done, Ordering::SeqCst);
+    }
+
+    /// One more, once this is dropped.
+    pub(crate) fn one(&self) -> One<'_> {
+        One(self)
     }
 
     /// Asks the batch to end where it is, whenever that is: before its changes as

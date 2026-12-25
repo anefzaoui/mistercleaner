@@ -9,19 +9,13 @@ use crate::nav::{Page, Section};
 use crate::navlist::NavList;
 use crate::theme;
 
-mod custom;
+pub(crate) mod custom;
 mod debloat;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
-    )
-)]
 pub mod dialog;
 mod health;
 pub(crate) mod options;
 mod registry;
+pub(crate) mod soon;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
 pub(crate) mod storage_demo;
 pub(crate) mod sysinfo;
@@ -53,6 +47,8 @@ pub struct PageState {
     pub custom_results: ListState,
     /// Whether Custom Clean's development switches were read (its first frame).
     pub custom_started: bool,
+    /// Custom Clean's clean: who does it, and the question before it.
+    pub clean: custom::Clean,
     /// The rows a development switch ticks, once the list has them.
     pub custom_tick: Vec<usize>,
     /// The Windows and Applications tabs' lists: scroll and selection (the first row selected
@@ -64,6 +60,8 @@ pub struct PageState {
     pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// Tools > Startup: its list and how its reading stands.
     pub startup: tools::startup::State,
+    /// Tools > Uninstall, the same way.
+    pub uninstall: tools::uninstall::State,
     /// The theme in use; the one just picked in Options > Settings, for prefs.rs to keep (the one
     /// in use too: a run's own theme, picked, becomes the person's); and whether picks are kept.
     pub theme: theme::Choice,
@@ -82,11 +80,13 @@ impl Default for PageState {
             custom: crate::cleaning::Custom::default(),
             custom_results: ListState::default(),
             custom_started: false,
+            clean: custom::Clean::default(),
             custom_tick: Vec::new(),
             custom_lists: std::array::from_fn(|_| ListState::first_selected()),
             registry: registry::State::default(),
             tools_lists: std::collections::HashMap::new(),
             startup: tools::startup::State::default(),
+            uninstall: tools::uninstall::State::default(),
             theme: theme::Choice::default(),
             picked: None,
             kept: crate::prefs::Kept::Yes,
@@ -110,6 +110,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             let pg = pages[picked.unwrap_or(page)];
             if s == Section::Tools && pg.id == "startup" {
                 tools::startup::startup(ui, r, &mut st.startup);
+            } else if s == Section::Tools && pg.id == "uninstall" {
+                tools::uninstall::uninstall(ui, r, &mut st.uninstall);
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);

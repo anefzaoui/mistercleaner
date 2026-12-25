@@ -58,8 +58,12 @@ windows.workspace = true
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the program's icon and version info (build.rs).
 mcl-version = { workspace = true, features = ["winres"] }
+# Finds Microsoft's import libraries, as rustc does (build.rs).
+find-msvc-tools = "0.1"
 
 [dev-dependencies]
+# The change engine's made-up Windows, for the tests that make a change and undo it.
+mcl-changes = { workspace = true, features = ["fake"] }
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true

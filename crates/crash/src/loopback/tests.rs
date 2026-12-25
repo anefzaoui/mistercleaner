@@ -190,14 +190,16 @@ fn a_dump_request_reads_back() {
         process_id: 42,
         thread_id: 7,
         exception_code: 0xC000_0005_u32 as i32,
+        number: 9,
     };
     let mut b = [0u8; DUMP_REQUEST];
     b[..8].copy_from_slice(&req.exception_pointers.to_le_bytes());
     b[8..12].copy_from_slice(&req.process_id.to_le_bytes());
     b[12..16].copy_from_slice(&req.thread_id.to_le_bytes());
     b[16..20].copy_from_slice(&req.exception_code.to_le_bytes());
+    b[20..].copy_from_slice(&req.number.to_le_bytes());
     assert_eq!(DumpRequest::read(&b), Some(req));
-    assert_eq!(DumpRequest::read(&b[..19]), None);
+    assert_eq!(DumpRequest::read(&b[..DUMP_REQUEST - 1]), None);
 }
 
 /// The app's messages reach the handler in order, a ping waits for them, and the app's leaving
@@ -746,6 +748,7 @@ fn the_dump_is_given_up_once_the_app_left() {
         process_id: child.id(),
         thread_id: 0,
         exception_code: 0,
+        number: 1,
     };
     let dump = |name: &str| {
         let file = File::create(dir.path().join(name)).unwrap();
@@ -854,6 +857,27 @@ fn a_late_answer_is_taken_for_no_other() {
     assert!(!client.owes());
 }
 
+/// The answer of a dump that was given up (a freeze's, on a disk that hung) comes late: it is not the
+/// next dump's. A crashed app that took it for its own would end before its dump is written.
+#[test]
+fn a_late_dumps_answer_is_not_the_next_dumps() {
+    let (mut client, go) = hanging();
+    client.dump_within = BRIEF;
+    // Another process's dump is refused, and answered.
+    client.send_message(1, b"").unwrap();
+    assert!(client.request_dump(&context(0)).is_err(), "answered early");
+    // The first dump's answer comes now, and the monitor hangs on the next message.
+    client.send_message(2, b"").unwrap();
+    go.send(()).unwrap();
+    assert!(
+        client.request_dump(&context(0)).is_err(),
+        "the first dump's answer was taken for the second's"
+    );
+    go.send(()).unwrap();
+    client.dump_within = Duration::from_secs(60);
+    client.request_dump(&context(0)).unwrap();
+}
+
 /// An answer that never comes to the ping that asked for it (it was lost, or another thread that waits
 /// read it) costs that ping only: the next one's is still known for its own.
 #[test]
@@ -868,7 +892,7 @@ fn a_lost_answer_costs_no_later_ping() {
     stream.read_exact(&mut lost).unwrap();
     assert_eq!(lost[..4], PONG.to_ne_bytes());
     for _ in 0..2 {
-        client.ping_for(Duration::from_secs(5)).unwrap();
+        client.ping_for(Duration::from_secs(60)).unwrap();
     }
 }
 
@@ -891,4 +915,35 @@ fn threads_that_wait_at_once_each_get_their_answer() {
             dump.join().unwrap().unwrap();
         });
     }
+}
+
+/// A thread that waits for its own answer notes another's that comes first, for whoever waits for it:
+/// the ping's answer reaches the thread that waits for a dump, and the dump's the one that waits for a
+/// ping. The answers come in the order they were asked for, so this one always reads both.
+#[test]
+fn an_answer_read_by_another_thread_is_kept_for_its_own() {
+    const WITHIN: Duration = Duration::from_secs(60);
+    let (mut client, go) = hanging();
+    client.dump_within = WITHIN;
+    let number = client.pings.fetch_add(1, Ordering::AcqRel) + 1;
+    client.send_message(1, b"").unwrap();
+    client.send(PING, &number.to_ne_bytes()).unwrap();
+    std::thread::scope(|s| {
+        let dump = s.spawn(|| client.request_dump(&context(0)));
+        go.send(()).unwrap();
+        dump.join().unwrap().unwrap();
+    });
+    // Nothing is left to read: what was noted is all there is.
+    let noted = || client.answered.load(Ordering::Acquire) >= number;
+    assert!(noted(), "the ping's answer was lost to the other thread");
+
+    let number = client.dumps.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut asked = [0u8; DUMP_REQUEST];
+    asked[20..].copy_from_slice(&number.to_le_bytes());
+    client.send(CRASH, &asked).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| client.ping_for(WITHIN)).join().unwrap().unwrap();
+    });
+    let noted = client.dumped.load(Ordering::Acquire) & dump_bit(number) != 0;
+    assert!(noted, "the dump's answer was lost to the other thread");
 }

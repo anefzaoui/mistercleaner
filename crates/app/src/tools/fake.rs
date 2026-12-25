@@ -21,10 +21,14 @@ pub struct FakePc {
     refused: Vec<(Hive, String)>,
     unopened: Vec<(Hive, String)>,
     app_paths: BTreeMap<String, String>,
+    /// Whole paths with a short name in them, and what they stand for.
+    long: BTreeMap<String, PathBuf>,
     network: Vec<char>,
     variables: BTreeMap<String, String>,
     pub seven: bool,
     pub only_32_bit: bool,
+    /// Keys that went while a test ran.
+    gone: RefCell<Vec<(Hive, String)>>,
     asked: RefCell<Vec<PathBuf>>,
     opened: RefCell<Vec<PathBuf>>,
 }
@@ -114,6 +118,13 @@ impl FakePc {
         self.put(p, Look::Volume)
     }
 
+    /// The file `long`, which `short` opens too: by a short name, or by another drive's letter.
+    pub fn short_name(self, short: &str, long: &str) -> FakePc {
+        let mut pc = self.file(long).file(short);
+        pc.long.insert(low(Path::new(short)), long.into());
+        pc
+    }
+
     /// A program file that names its company.
     pub fn program(self, p: &str, company: &str) -> FakePc {
         let mut pc = self.file(p);
@@ -169,6 +180,11 @@ impl FakePc {
     pub fn refuse(mut self, hive: Hive, key: &str) -> FakePc {
         self.refused.push((hive, key.into()));
         self
+    }
+
+    /// The key goes, as when an uninstaller removes it.
+    pub fn forget(&self, hive: Hive, key: &str) {
+        self.gone.borrow_mut().push((hive, key.into()));
     }
 
     /// A key that is listed, and that nothing is found by its name.
@@ -266,6 +282,9 @@ impl Reader for FakePc {
         !self.only_32_bit
     }
     fn raw_values(&self, hive: Hive, key: &str) -> Result<Vec<Raw>, String> {
+        if self.gone.borrow().contains(&(hive, key.into())) {
+            return Ok(Vec::new());
+        }
         if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
             return Err("access denied".into());
         }
@@ -336,13 +355,17 @@ impl Pc for FakePc {
         Ok(raw.into_iter().map(Value::from).collect())
     }
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
+        if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
+            return Err("access denied".into());
+        }
         let under = format!("{}\\", key.to_lowercase());
         let mut out: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let values = self.values.iter().map(|(h, k, _)| (h, k));
         for (h, k) in values.chain(self.unopened.iter().map(|(h, k)| (h, k))) {
             if *h == hive && k.to_lowercase().starts_with(&under) {
                 let name = k[under.len()..].split('\\').next().unwrap().to_string();
-                if !out.contains(&name) {
+                if seen.insert(name.clone()) {
                     out.push(name);
                 }
             }
@@ -352,6 +375,22 @@ impl Pc for FakePc {
     fn look(&self, path: &Path) -> Look {
         self.note(path);
         self.at.get(&opens(path)).cloned().unwrap_or(Look::Nothing)
+    }
+    fn look_whole(&self, path: &Path) -> Look {
+        self.note(path);
+        self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
+    }
+    fn final_path(&self, path: &Path) -> Option<PathBuf> {
+        let short = |name: &str| {
+            let mut after = name.split('~').skip(1);
+            after.any(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        match self.long.get(&low(path)) {
+            Some(real) => Some(real.clone()),
+            // A test that means a long name like this says so.
+            None if low(path).split('\\').any(short) => None,
+            None => Some(path.to_path_buf()),
+        }
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());

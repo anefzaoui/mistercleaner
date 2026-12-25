@@ -456,12 +456,8 @@ impl State {
             Command::CheckKind => self.scan.tick(&self.scan.same_kind(ids), true),
             Command::UncheckKind => self.scan.tick(&self.scan.same_kind(ids), false),
             Command::SaveText => self.save(ctx, save::folder),
-            // The table copies by itself; the others are for lists with groups.
-            Command::Copy
-            | Command::Check
-            | Command::Uncheck
-            | Command::CheckGroup
-            | Command::UncheckGroup => {}
+            // The table copies by itself; the others aren't in this page's menu.
+            _ => {}
         }
     }
 }

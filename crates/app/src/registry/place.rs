@@ -28,9 +28,12 @@ fn there(found: Found) -> There {
         Found::File(_) | Found::Folder | Found::Online => There::Here,
         Found::Missing => There::Missing,
         // A bare name may be found in a folder this copy doesn't know of.
-        Found::NoSuchName | Found::Unread | Found::Elsewhere | Found::NoFile | Found::TooLong => {
-            There::Unknown
-        }
+        Found::NoSuchName
+        | Found::Unread
+        | Found::Elsewhere
+        | Found::Misread
+        | Found::NoFile
+        | Found::TooLong => There::Unknown,
     }
 }
 
@@ -46,14 +49,25 @@ fn drive(path: &Path) -> Option<String> {
     }
 }
 
+/// `found` at `path`, with nothing said of what is on another drive.
+fn on_this_drive(found: Look, path: &Path) -> Look {
+    match found {
+        // One without a drive starts from the link's own place.
+        Look::Link(to) if drive(&to).is_some_and(|to| Some(to) != drive(path)) => Look::Unknown,
+        Look::Volume => Look::Unknown,
+        other => other,
+    }
+}
+
 impl Pc for SameDrive<'_> {
     fn look(&self, path: &Path) -> Look {
-        match self.0.look(path) {
-            // One without a drive starts from the link's own place.
-            Look::Link(to) if drive(&to).is_some_and(|to| Some(to) != drive(path)) => Look::Unknown,
-            Look::Volume => Look::Unknown,
-            other => other,
-        }
+        on_this_drive(self.0.look(path), path)
+    }
+    fn look_whole(&self, path: &Path) -> Look {
+        on_this_drive(self.0.look_whole(path), path)
+    }
+    fn final_path(&self, path: &Path) -> Option<PathBuf> {
+        self.0.final_path(path)
     }
     fn account(&self) -> Option<String> {
         self.0.account()

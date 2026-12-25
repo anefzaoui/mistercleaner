@@ -25,6 +25,9 @@ pub mod admin_home;
 /// own (`win32/own.rs`).
 pub mod own;
 
+/// The first step of every start: Windows' libraries from Windows' folder, in a file of its own too.
+pub mod first;
+
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
@@ -36,7 +39,10 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// Starting a program's own uninstaller (#21), in a file of its own too.
+pub mod uninstaller;
 
+use crate::fit::Px;
 use crate::prefs::PersonsFile;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -46,6 +52,30 @@ fn wide(s: &str) -> Vec<u16> {
 /// A REG_SZ value under HKEY_LOCAL_MACHINE, if present.
 fn reg_string(key: &str, value: &str) -> Option<String> {
     reg_string_in(HKEY_LOCAL_MACHINE, key, value)
+}
+
+/// Whether this Windows runs in a Hyper-V virtual machine, which is what the test machines are, as
+/// the computer's firmware says. Not what the registry says of it: on Windows 7 nothing is there.
+pub fn in_a_virtual_machine() -> bool {
+    names_a_virtual_machine(smbios_table().as_deref())
+}
+
+/// By the maker and the model of the one system the firmware's `table` describes, exactly as such a
+/// machine gives them. A PC that only runs such machines has its own maker's, and a computer
+/// Microsoft makes its own model; what can't be read is no.
+fn names_a_virtual_machine(table: Option<&[u8]>) -> bool {
+    let Some(table) = table.and_then(mcl_sysinfo::smbios::parse) else {
+        return false;
+    };
+    let mut systems = table.of_kind(1);
+    let (Some(system), None) = (systems.next(), systems.next()) else {
+        return false;
+    };
+    let says = |at| {
+        let nth = usize::from(system.byte(at)?).checked_sub(1)?;
+        system.strings.get(nth).map(String::as_str)
+    };
+    (says(4), says(5)) == (Some("Microsoft Corporation"), Some("Virtual Machine"))
 }
 
 /// A REG_SZ value under `root`, if present.
@@ -300,6 +330,76 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
     }
 }
 
+/// The free space of the screen `w` is on, or nearest to: without the taskbar.
+fn free_space(w: windows_sys::Win32::Foundation::HWND) -> Option<Px> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    // SAFETY: a plain struct of numbers, for which all zeros is a value.
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    // SAFETY: the size above is the struct's; for a screen that has just gone the call fails.
+    let ok = unsafe {
+        let screen = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(screen, &mut info)
+    };
+    (ok != 0).then(|| px(info.rcWork))
+}
+
+fn px(r: windows_sys::Win32::Foundation::RECT) -> Px {
+    Px {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+/// Puts the main window wholly inside its screen's free space ([`crate::fit`]), before it is
+/// shown. Called after [`title_bar`], whose window procedure lets the window be that small.
+pub fn fit_to_screen(h: &impl raw_window_handle::HasWindowHandle) {
+    if let Some(w) = hwnd_of(h)
+        && let Some(free) = free_space(w)
+    {
+        fit_in(w, free);
+    }
+}
+
+fn fit_in(w: windows_sys::Win32::Foundation::HWND, free: Px) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    };
+    let mut r = RECT::default();
+    // SAFETY: the handle is this thread's live window's; `r` is the RECT the call fills.
+    if unsafe { GetWindowRect(w, &mut r) } == 0 {
+        return;
+    }
+    let (from, to) = (px(r), crate::fit::inside(px(r), free));
+    if to == from {
+        return;
+    }
+    let (wide, high) = (to.right - to.left, to.bottom - to.top);
+    let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+    // SAFETY: plain numbers for this thread's own window, which is neither shown nor activated.
+    let ok = unsafe { SetWindowPos(w, std::ptr::null_mut(), to.left, to.top, wide, high, flags) };
+    tracing::info!(
+        "the window didn't fit its screen: {from:?} -> {to:?} (done: {})",
+        ok != 0
+    );
+}
+
+/// The main window's client area, in pixels.
+pub fn client_size(h: &impl raw_window_handle::HasWindowHandle) -> Option<[f32; 2]> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let w = hwnd_of(h)?;
+    let mut r = RECT::default();
+    // SAFETY: the handle is the live window's; `r` is the RECT the call fills.
+    let ok = unsafe { GetClientRect(w, &mut r) } != 0;
+    (ok && r.right > 0 && r.bottom > 0).then_some([r.right as f32, r.bottom as f32])
+}
+
 /// Sets DWM's dark title bar attribute of `w`.
 fn set_title_bar(w: windows_sys::Win32::Foundation::HWND, dark: bool) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -328,6 +428,9 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// It also hears the session's end for the settings and the crash monitor ([`on_session_end`]):
 /// Windows asks (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
 /// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
+///
+/// And the smallest size winit gives the window (`WM_GETMINMAXINFO`) is never larger than its
+/// screen's free space ([`fit_to_screen`]).
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
     msg: u32,
@@ -335,8 +438,8 @@ unsafe extern "system" fn keep_title_bar(
     lp: windows_sys::Win32::Foundation::LPARAM,
 ) -> windows_sys::Win32::Foundation::LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-        WNDPROC,
+        CallWindowProcW, DefWindowProcW, MINMAXINFO, WM_ENDSESSION, WM_GETMINMAXINFO,
+        WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDPROC,
     };
     match msg {
         WM_QUERYENDSESSION => session_ending(SessionEnd::Asked),
@@ -358,7 +461,84 @@ unsafe extern "system" fn keep_title_bar(
     if msg == WM_SETTINGCHANGE {
         set_title_bar(w, TITLE_BAR_DARK.load(Ordering::Relaxed));
     }
+    if msg == WM_GETMINMAXINFO
+        && let Some(free) = free_space(w)
+    {
+        // SAFETY: with this message `lp` points to the MINMAXINFO that Windows reads after it.
+        let least = unsafe { &mut (*(lp as *mut MINMAXINFO)).ptMinTrackSize };
+        least.x = least.x.min(free.right - free.left);
+        least.y = least.y.min(free.bottom - free.top);
+    }
     r
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWLP_WNDPROC, GetWindowRect, IsWindowVisible, MINMAXINFO,
+        SendMessageW, SetWindowLongPtrW, WM_GETMINMAXINFO, WS_OVERLAPPEDWINDOW,
+    };
+
+    /// A real window with a frame and the main window's procedure, never shown, where the app's
+    /// was on a 1024x768 screen (#335).
+    #[test]
+    fn a_window_too_large_for_its_screen_is_put_inside_it() {
+        let class = wide("STATIC");
+        let none = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated system class; the window is this thread's and never shown.
+        let w = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                156,
+                156,
+                1024,
+                790,
+                none,
+                none,
+                none,
+                std::ptr::null(),
+            )
+        };
+        assert!(!w.is_null(), "no window");
+        // SAFETY: a plain struct of numbers, for which all zeros is a value.
+        let mut info: MINMAXINFO = unsafe { std::mem::zeroed() };
+        info.ptMinTrackSize.x = 1_000_000;
+        info.ptMinTrackSize.y = 1_000_000;
+        let new: KeepTitleBar = keep_title_bar;
+        // SAFETY: this module's own procedure for this thread's window; the message's struct
+        // lives past the call.
+        unsafe {
+            SetWindowLongPtrW(w, GWLP_WNDPROC, new as usize as _);
+            SendMessageW(w, WM_GETMINMAXINFO, 0, (&raw mut info) as isize);
+        }
+        // Asked for more than any screen has, the smallest size is still one that fits.
+        let free = free_space(w).expect("a screen");
+        let least = (info.ptMinTrackSize.x, info.ptMinTrackSize.y);
+        assert_eq!(least, (free.right - free.left, free.bottom - free.top));
+
+        let small = Px {
+            left: 0,
+            top: 0,
+            right: 1024,
+            bottom: 720,
+        };
+        fit_in(w, small);
+        let mut r = RECT::default();
+        // SAFETY: this thread's live window, destroyed once at the end.
+        let (read, shown) = unsafe {
+            let got = (GetWindowRect(w, &mut r), IsWindowVisible(w));
+            DestroyWindow(w);
+            got
+        };
+        assert_ne!(read, 0);
+        assert_eq!(px(r), small);
+        assert_eq!(shown, 0, "it was shown");
+    }
 }
 
 /// What Windows says about the session's end (log off, restart, shut down).
@@ -7550,6 +7730,84 @@ pub(crate) mod tests {
         assert_eq!(found.items[0].skipped.protected, 1);
     }
 
+    /// The firmware's table with these systems (maker and model), as Windows hands it over.
+    fn firmware(systems: &[(&str, &str)]) -> Vec<u8> {
+        let mut table = Vec::new();
+        for (maker, model) in systems {
+            table.extend([1, 6, 0, 0, 1, 2]);
+            for text in [maker, model] {
+                table.extend(text.bytes().chain([0]));
+            }
+            table.push(0);
+        }
+        table.extend([127, 4, 0, 0, 0, 0]);
+        let mut raw = vec![0, 3, 1, 0];
+        raw.extend((table.len() as u32).to_le_bytes());
+        raw.extend(table);
+        raw
+    }
+
+    /// The PC that runs the machines and a computer Microsoft makes are none.
+    #[test]
+    fn only_a_virtual_machine_names_itself_one() {
+        let is = |systems: &[(&str, &str)]| names_a_virtual_machine(Some(&firmware(systems)));
+        let machine = ("Microsoft Corporation", "Virtual Machine");
+        assert!(is(&[machine]));
+        for other in [
+            ("Example Boards Ltd", "Desktop 1"),
+            ("Microsoft Corporation", "Surface Pro"),
+            ("Example Boards Ltd", "Virtual Machine"),
+            // Exactly these texts, each in its place.
+            ("microsoft corporation", "virtual machine"),
+            ("Microsoft Corporation ", "Virtual Machine"),
+            ("Microsoft Corporation", "Virtual Machine 2"),
+            ("Virtual Machine", "Microsoft Corporation"),
+        ] {
+            assert!(!is(&[other]), "{other:?}");
+            // Two systems: which one this is isn't said.
+            assert!(
+                !is(&[machine, other]) && !is(&[other, machine]),
+                "{other:?}"
+            );
+        }
+        assert!(!is(&[machine, machine]) && !is(&[]));
+    }
+
+    /// Firmware that can't be asked, or whose table is cut or names nothing.
+    #[test]
+    fn firmware_that_doesnt_say_it_is_no_virtual_machine() {
+        assert!(!names_a_virtual_machine(None));
+        let whole = firmware(&[("Microsoft Corporation", "Virtual Machine")]);
+        // Up to the end of the model's text; then only the table's own end is missing.
+        let model = whole.len() - 6 - 2;
+        for end in 0..=model {
+            assert!(
+                !names_a_virtual_machine(Some(&whole[..end])),
+                "cut at {end}"
+            );
+        }
+        for nth in [0, 3, 255] {
+            for at in [4, 5] {
+                let mut other = whole.clone();
+                other[8 + at] = nth;
+                assert!(!names_a_virtual_machine(Some(&other)), "text {nth} at {at}");
+            }
+        }
+    }
+
+    /// This computer's own table is read, and the answer is what its two texts say: a computer that
+    /// builds this may be such a machine too. A failure tells nothing of what the table holds.
+    #[test]
+    fn this_computers_answer_is_what_its_firmware_says() {
+        let table = smbios_table().and_then(|t| mcl_sysinfo::smbios::parse(&t));
+        let table = table.expect("the firmware's table");
+        let systems: Vec<_> = table.of_kind(1).collect();
+        assert!(systems.len() == 1, "{} systems", systems.len());
+        let says = |at, want: &str| systems[0].string(at).is_some_and(|text| text == want);
+        let is = says(4, "Microsoft Corporation") && says(5, "Virtual Machine");
+        assert!(in_a_virtual_machine() == is, "not what the two texts say");
+    }
+
     #[test]
     fn windows_numbers_are_those_of_windows_7_or_later() {
         let (major, minor) = windows_numbers().unwrap();
@@ -7727,6 +7985,76 @@ pub(crate) mod tests {
             .unwrap()
             .success();
         assert!(made);
+    }
+
+    /// The short (8.3) name of what is at `path`, or `path` itself when the volume makes none.
+    pub(crate) fn short_path(path: &std::path::Path) -> std::path::PathBuf {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buf = [0u16; 1024];
+        // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        match n as usize {
+            0 => path.to_owned(),
+            n => std::ffi::OsString::from_wide(&buf[..n]).into(),
+        }
+    }
+
+    /// Gives a file or folder this date everywhere, also as the file system's own last change, which
+    /// no other call can set.
+    pub(crate) fn set_every_date(path: &std::path::Path, at: std::time::SystemTime) {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES, FileBasicInfo,
+            SetFileInformationByHandle,
+        };
+        let since = at
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        // In 100 ns since 1601.
+        let at = (since.as_nanos() / 100) as i64 + 116_444_736_000_000_000;
+        let info = FILE_BASIC_INFO {
+            CreationTime: at,
+            LastAccessTime: at,
+            LastWriteTime: at,
+            ChangeTime: at,
+            FileAttributes: 0,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap();
+        // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+        let set = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileBasicInfo,
+                (&raw const info).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        assert_ne!(set, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    /// Locks `len` bytes of an open file from `from` on: until it is closed no other handle reads or
+    /// writes them, however the file was shared.
+    pub(crate) fn lock_bytes(file: &std::fs::File, from: u32, len: u32) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+        };
+        // Alone, and never waiting: a lock that is there already fails the test.
+        let how = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+        // SAFETY: OVERLAPPED is numbers and a handle, for which zero is a value: no event.
+        let mut at: windows_sys::Win32::System::IO::OVERLAPPED = unsafe { std::mem::zeroed() };
+        at.Anonymous.Anonymous.Offset = from;
+        // SAFETY: an open file's handle, without FILE_FLAG_OVERLAPPED: it is done, and `at` no
+        // longer used, when the call returns.
+        let locked = unsafe { LockFileEx(file.as_raw_handle(), how, 0, len, 0, &raw mut at) };
+        assert_ne!(locked, 0, "{}", std::io::Error::last_os_error());
     }
 
     /// A junction at `link` to `target` as the account's unelevated programs make one: theirs.

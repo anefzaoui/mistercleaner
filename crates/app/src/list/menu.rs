@@ -30,6 +30,12 @@ pub enum Command {
     SaveText,
     /// Put the selected rows on the clipboard as text, in the order shown.
     Copy,
+    /// Show the files the row stands for.
+    ShowFiles,
+    /// Put the selected cleans' files back.
+    Undo,
+    /// Delete the selected cleans' kept files.
+    DeleteForGood,
 }
 
 impl Command {
@@ -45,6 +51,9 @@ impl Command {
             Command::UncheckKind => "Deselect All of Type",
             Command::SaveText => "Save to text file",
             Command::Copy => "Copy",
+            Command::ShowFiles => "Show files",
+            Command::Undo => "Undo",
+            Command::DeleteForGood => "Delete for good now",
         }
     }
 
@@ -52,6 +61,7 @@ impl Command {
     fn shortcut(self) -> &'static str {
         match self {
             Command::Copy => "Ctrl+C",
+            Command::ShowFiles => "Enter",
             _ => "",
         }
     }

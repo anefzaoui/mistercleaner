@@ -385,6 +385,6 @@ fn a_leftover_no_cut_explains_is_noticed() {
     }));
     // A key that is gone behind its "undone".
     assert!(!looked(&|env| {
-        env.fake.clone().reg_delete_key(&key(1)).expect("goes");
+        env.fake.take_key(&key(1));
     }));
 }
