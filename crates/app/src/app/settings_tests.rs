@@ -142,9 +142,14 @@ impl Window {
         self.frame(vec![]).join(" ")
     }
 
-    /// The window closes, as eframe says it to the app.
+    /// The window closes, as eframe says it to the app; then what it didn't see saved within its few
+    /// seconds is waited for, as the program does before it ends (#352).
     fn close(mut self) {
+        let last = self.app.prefs.last_call();
         eframe::App::on_exit(&mut self.app, None);
+        if let Some(last) = last {
+            assert!(last.save(Duration::from_secs(60)), "not saved");
+        }
     }
 }
 
@@ -550,6 +555,27 @@ fn the_sessions_end_waits_for_a_slow_disk() {
         "given up after {waited:?}"
     );
     until_saved(dir.path(), "dark");
+}
+
+/// A disk that holds the write for longer than the closing window waits: the program waits on after
+/// the window has gone, and the change is there when it ends (#352).
+#[test]
+fn a_save_the_closing_window_gave_up_is_waited_for() {
+    let _one = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (let_go, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let store = Store::open_held(dir.path(), NEVER, move || {
+        let _ = held.lock().unwrap().recv();
+    });
+    let mut w = Window::with(store, OPTIONS, false, None);
+    w.app.prefs.save_at_session_end();
+    w.click_on(theme_id(Choice::Dark));
+    eframe::App::on_exit(&mut w.app, None);
+    assert!(!file(dir.path()).exists(), "the disk holds it");
+    drop(let_go);
+    crate::prefs::after_the_window();
+    assert_eq!(saved(dir.path())["theme"], "dark");
 }
 
 /// A window with nothing to draw is woken when a save ends, to say that it failed.
