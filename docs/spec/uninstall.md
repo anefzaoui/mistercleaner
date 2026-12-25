@@ -48,9 +48,10 @@ touched. The next one waits until the program that was started has closed. Many 
 copy of themselves, which can't be seen, so two may be open at once. The rules are in
 `crates/app/src/tools/uninstall/start.rs`.
 
-**Still closed.** Only a debug or `dev` build inside a Hyper-V machine starts one, and only when it was
-asked to (`MCL_UNINSTALL_START=1`). Everywhere else the button stays grey, and the start itself refuses
-too (`crates/app/src/win32/uninstaller.rs`).
+One constant opens it for people (`UNINSTALL` in `crates/app/src/abilities.rs`), asked at the button and
+again at the start itself (`crates/app/src/win32/uninstaller.rs`). For the project's own tests it is closed
+on every PC: they start one only inside a Hyper-V machine whose script asked for it
+(`MCL_UNINSTALL_START=1`).
 
 - **A question comes before every start.** The whole command stands first and stays in sight while the rest
   scrolls; in a window too low for it the button can't be pressed. Then the program, its publisher, its
@@ -143,11 +144,15 @@ too (`crates/app/src/win32/uninstaller.rs`).
 | Whether it has closed can't be seen (Windows gives nothing to follow, or the watching ended) | That, and the list is read again |
 | It has closed | The entry is read again, every 2 seconds for 10 minutes: many uninstallers go on in a copy of themselves |
 | The entry is gone | The program is no longer in the list, and the list is read again |
+| The entry is gone, but the list has another program of the same name | That this entry is gone and another one of that name is there, maybe a newer version: an update may write itself under a new key |
 | The entry is there | It is still in the list: cancelled, or still at work |
+| The entry is there, and Windows' installer was busy with another program | To try again when that has finished, and to restart Windows first if it doesn't: an installer that hangs keeps every other one waiting |
 | The entry can't be read | Whether it is still installed isn't known |
 
 Another program's question, reason or uninstaller doesn't end the looking: what becomes of the ones before
-is said after its news, the last two in short.
+is said after its news, the last two in short, their names cut to 20 characters. In a window of the
+smallest size all of it ends above the buttons under it; where it needs the room, the line on Store apps
+isn't shown.
 
 The uninstaller's own exit code is believed only from Windows' installer (cancelled, busy, a restart is
 needed): others use the numbers as they like.
