@@ -194,11 +194,18 @@ impl Page {
         self.frame(vec![]);
     }
 
+    /// The same, once it is on: a button of the page is off while the journal is looked at, for as
+    /// long as that takes.
+    fn press_on(&mut self, name: &str) {
+        self.until(name, |p| p.nodes.iter().any(|n| n.name == name && n.on));
+        self.press(name);
+    }
+
     fn ask(&mut self, names: &[&str]) {
         for n in names {
             self.tick(n);
         }
-        self.press(words::REMOVE);
+        self.press_on(words::REMOVE);
         self.until("asked", |p| p.said.iter().any(|s| s == "Cancel"));
     }
 
@@ -568,7 +575,7 @@ fn the_result_says_what_became_of_each_app_and_reads_the_list_again() {
     p.press("Open in the Store");
     let page = "ms-windows-store://pdp/?PFN=Microsoft.WindowsCalculator_8wekyb3d8bbwe";
     assert!(OPENED.lock().unwrap().iter().any(|s| s == page));
-    p.press("Put back");
+    p.press_on("Put back");
     p.until("tried", |p| p.says("Calculator couldn't be put back"));
     assert_eq!(log.lock().unwrap().returned, [(7, 1)]);
 
@@ -759,7 +766,7 @@ fn the_results_are_read_anew_when_they_are_opened() {
     p.until("looked", |p| {
         p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
     });
-    p.press("Removed apps");
+    p.press_on("Removed apps");
     p.until("not known", |p| p.shows("Not known yet"));
     p.until("read again", |_| READS.load(SeqCst) == 2);
     p.press("Back to the apps");
@@ -769,7 +776,7 @@ fn the_results_are_read_anew_when_they_are_opened() {
     (old.state, old.today) = (PastState::Gone, Today::Gone(Some(Back::Store)));
     log.lock().unwrap().past = vec![old];
     p.until("ready", |p| p.node("Removed apps").on);
-    p.press("Removed apps");
+    p.press_on("Removed apps");
     p.until("settled", |p| p.shows("Is gone"));
 }
 
@@ -789,7 +796,7 @@ fn a_cut_removal_is_said_by_the_page_itself_once() {
     assert!(p.shows("Calculator"), "the list is there");
     // Back on the list before the journal is read again: what is read then is no news either.
     let reading = log.lock().unwrap();
-    p.press("Removed apps");
+    p.press_on("Removed apps");
     p.until("listed", |p| p.says("Back to the apps"));
     assert!(!p.says(words));
     p.press("Back to the apps");

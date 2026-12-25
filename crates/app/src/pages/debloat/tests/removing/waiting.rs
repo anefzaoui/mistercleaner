@@ -211,7 +211,7 @@ fn an_order_waits_for_another_page_and_goes_on_by_itself() {
     p.tick("Calculator");
 
     let held = env.hold();
-    p.press(words::REMOVE);
+    p.press_on(words::REMOVE);
     p.until("waits", |p| p.says(BUSY));
     env.waits(&mut p);
     assert!(p.says("This goes on by itself after it.") && !p.says("Cancel"));
@@ -236,7 +236,7 @@ fn an_order_waits_for_another_page_and_goes_on_by_itself() {
     p.click(p.at("Calculator"));
     p.frame(vec![]);
     let held = env.hold();
-    p.press("Put back");
+    p.press_on("Put back");
     p.until("waits", |p| p.says(BUSY));
     let ten = p.says(TEN) && !p.says("by itself");
     assert!(ten, "it doesn't say how long: {:?}", p.said);
@@ -265,7 +265,7 @@ fn a_removal_or_a_return_that_waited_too_long_is_given_up() {
     env.settled(&mut p);
     assert!(env.has("Calculator"), "not removed after it was given up");
 
-    p.press(words::REMOVE);
+    p.press_on(words::REMOVE);
     p.until("asked", |p| p.says("Cancel"));
     own_changes::let_go(env.tmp.path());
     GONE.store(true, SeqCst);
@@ -275,7 +275,7 @@ fn a_removal_or_a_return_that_waited_too_long_is_given_up() {
     p.click(p.at("Calculator"));
     p.frame(vec![]);
     let held = env.hold();
-    p.press("Put back");
+    p.press_on("Put back");
     let words = format!(
         "Calculator wasn't put back. {}",
         words::failure(&Failure::Busy)
@@ -294,7 +294,7 @@ fn looking_at_the_ticked_apps_is_never_given_up() {
     env.settled(&mut p);
     p.tick("Calculator");
     let held = env.hold();
-    p.press(words::REMOVE);
+    p.press_on(words::REMOVE);
     p.until("waits", |p| p.says(BUSY));
     env.waits(&mut p);
     drop(held);
@@ -363,7 +363,7 @@ fn a_yes_counts_though_the_journal_wasnt_read_yet() {
     let mut p = env.page_of(LONG, || all_but(&GONE));
     env.waits(&mut p);
     p.tick("Calculator");
-    p.press(words::REMOVE);
+    p.press_on(words::REMOVE);
     p.until("waits", |p| p.says(BUSY));
     // A look that begins from here on stays under way until the gate opens.
     env.gate.shut(true);
@@ -391,7 +391,7 @@ fn a_cut_removal_is_told_after_the_question() {
     let mut p = env.page(LONG);
     env.waits(&mut p);
     p.tick("Calculator");
-    p.press(words::REMOVE);
+    p.press_on(words::REMOVE);
     p.until("waits", |p| p.says(BUSY));
     drop(held);
     p.until("asked", |p| p.says("Cancel"));
@@ -425,7 +425,7 @@ fn what_is_still_to_tell_waits_for_the_question_too() {
         p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
     });
     let told = |p: &Page| p.says("ended while it removed apps") || p.says("hasn't said yet");
-    p.press(words::REMOVE);
+    p.press_on(words::REMOVE);
     p.until("asked", |p| p.says("Cancel"));
     for _ in 0..5 {
         p.frame(vec![]);
