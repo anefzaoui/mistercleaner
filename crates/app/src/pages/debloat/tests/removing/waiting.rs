@@ -2,6 +2,7 @@
 //! goes on by itself. The place is held on purpose, by a real session of Startup or by the test.
 
 use std::path::Path;
+use std::sync::Condvar;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
 use mcl_changes::fake::{FakeSystem, Op};
@@ -14,6 +15,9 @@ use crate::own_changes::{self, Session};
 
 const BUSY: &str = "Another page of Mister Cleaner is at work, or its question is open.";
 
+/// A removal and a return say how long they wait.
+const TEN: &str = "This waits for it up to ten seconds, and is given up after that.";
+
 /// The list of apps; without Calculator once it is `gone`.
 fn all_but(gone: &AtomicBool) -> Result<Found, NoList> {
     let mut all = packages();
@@ -24,11 +28,50 @@ fn all_but(gone: &AtomicBool) -> Result<Found, NoList> {
 /// Long enough for any computer: what ends such a wait is the place, not the time.
 const LONG: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Stops every look at the journal while it is shut, however long that is.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    fn shut(&self, shut: bool) {
+        *self.0.0.lock().unwrap() = shut;
+        self.0.1.notify_all();
+    }
+
+    fn pass(&self) {
+        let shut = self.0.0.lock().unwrap();
+        drop(self.0.1.wait_while(shut, |shut| *shut).unwrap());
+    }
+}
+
+/// The page's hand, whose look at the journal waits at the gate.
+struct Gated(Box<dyn Remover>, Gate);
+
+impl Remover for Gated {
+    fn look(&mut self) -> Result<Vec<Past>, Failure> {
+        self.1.pass();
+        self.0.look()
+    }
+
+    fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
+        self.0.ask(apps)
+    }
+
+    fn remove(&mut self, agreed: &[Asked]) -> Result<Vec<Fate>, Failure> {
+        self.0.remove(agreed)
+    }
+
+    fn put_back(&mut self, at: At) -> Result<(), NotBack> {
+        self.0.put_back(at)
+    }
+}
+
 struct Env {
     tmp: tempfile::TempDir,
     fake: FakeSystem,
     /// How often the page looked whether the place is free.
     looks: Arc<AtomicU32>,
+    gate: Gate,
 }
 
 fn id(app: &App) -> PackageId {
@@ -68,7 +111,13 @@ impl Env {
         };
         fake.put_package(&id(&app), info);
         let looks = Arc::default();
-        Env { tmp, fake, looks }
+        let gate = Gate::default();
+        Env {
+            tmp,
+            fake,
+            looks,
+            gate,
+        }
     }
 
     fn by(&self) -> Box<dyn Remover> {
@@ -88,9 +137,13 @@ impl Env {
     fn page_of(&self, patience: Duration, list: read::ReadList) -> Page {
         let (dir, fake) = (self.tmp.path().to_owned(), Mutex::new(self.fake.clone()));
         let (there, looks) = (dir.clone(), self.looks.clone());
+        let gate = self.gate.clone();
         let way = Way {
             closed: None,
-            make: Arc::new(move || Ok(by(&dir, &fake.lock().unwrap()))),
+            make: Arc::new(move || {
+                let by = by(&dir, &fake.lock().unwrap());
+                Ok(Box::new(Gated(by, gate.clone())))
+            }),
             free: Box::new(move || {
                 looks.fetch_add(1, SeqCst);
                 door::free_there(&there)
@@ -112,6 +165,19 @@ impl Env {
         });
     }
 
+    /// Calculator's removal was cut. What the page has to say of it: the made-up Windows has a clock of
+    /// its own, so which of the two it is doesn't matter.
+    fn cut(&self) -> [String; 2] {
+        let mut by = self.by();
+        let asked = by.ask(&[the("Calculator")]).expect("asked");
+        self.fake.crash_before(Op::RemovePackage);
+        let crash = std::panic::AssertUnwindSafe(|| by.remove(&asked));
+        assert!(std::panic::catch_unwind(crash).is_err());
+        let past = self.by().look().expect("the journal");
+        assert!(past[0].cut);
+        [past[0].time, u64::MAX].map(|now| words::unfinished(&past, now).expect("to tell"))
+    }
+
     fn has(&self, name: &str) -> bool {
         self.fake.has_package(&id(&the(name)))
     }
@@ -126,17 +192,7 @@ impl Env {
 #[test]
 fn a_cut_removal_is_told_once_startups_session_is_gone() {
     let env = Env::new();
-    let mut by = env.by();
-    let asked = by.ask(&[the("Calculator")]).expect("asked");
-    env.fake.crash_before(Op::RemovePackage);
-    let crash = std::panic::AssertUnwindSafe(|| by.remove(&asked));
-    assert!(std::panic::catch_unwind(crash).is_err());
-    let past = env.by().look().expect("the journal");
-    assert!(past[0].cut);
-    let words = words::unfinished(&past, past[0].time).expect("something to tell");
-    // The made-up Windows has a clock of its own: which of the two sentences it is doesn't matter.
-    let old = words::unfinished(&past, u64::MAX).expect("something to tell");
-
+    let [words, old] = env.cut();
     let held = env.hold();
     let mut p = env.page(LONG);
     env.waits(&mut p);
@@ -166,6 +222,8 @@ fn an_order_waits_for_another_page_and_goes_on_by_itself() {
     let held = env.hold();
     p.press("Remove 1 app");
     p.until("waits", |p| p.says(BUSY));
+    let ten = p.says(TEN) && !p.says("by itself");
+    assert!(ten, "it doesn't say how long: {:?}", p.said);
     env.waits(&mut p);
     assert!(env.has("Calculator"));
     assert_eq!(p.ticked(), ["Calculator"]);
@@ -180,6 +238,8 @@ fn an_order_waits_for_another_page_and_goes_on_by_itself() {
     let held = env.hold();
     p.press("Put back");
     p.until("waits", |p| p.says(BUSY));
+    let ten = p.says(TEN) && !p.says("by itself");
+    assert!(ten, "it doesn't say how long: {:?}", p.said);
     env.waits(&mut p);
     assert!(!env.has("Calculator"));
     drop(held);
@@ -291,4 +351,108 @@ fn a_cut_removal_is_told_after_what_the_page_says_just_now() {
     p.until("told", |p| {
         p.says(&told) || p.says("ended while it removed apps")
     });
+}
+
+/// The journal's look that waited for another page doesn't begin behind a question: it would be in
+/// the way of the yes, which then went without a word.
+#[test]
+fn a_yes_counts_though_the_journal_wasnt_read_yet() {
+    static GONE: AtomicBool = AtomicBool::new(false);
+    let env = Env::new();
+    let held = env.hold();
+    let mut p = env.page_of(LONG, || all_but(&GONE));
+    env.waits(&mut p);
+    p.tick("Calculator");
+    p.press(words::REMOVE);
+    p.until("waits", |p| p.says(BUSY));
+    // A look that begins from here on stays under way until the gate opens.
+    env.gate.shut(true);
+    drop(held);
+    p.until("asked", |p| p.says("Cancel"));
+    for _ in 0..5 {
+        p.frame(vec![]);
+    }
+    GONE.store(true, SeqCst);
+    p.press("Remove 1 app");
+    let goes_on = p.says("Removing 1 app...") || p.says("Back to the apps");
+    assert!(goes_on, "the yes isn't taken: {:?}", p.said);
+    env.gate.shut(false);
+    p.until("removed", |p| p.says("Back to the apps"));
+    assert!(!env.has("Calculator"));
+}
+
+/// Behind a question nothing is told: it would go unseen, and the yes would take it away. It is told
+/// as soon as the question is gone.
+#[test]
+fn a_cut_removal_is_told_after_the_question() {
+    let env = Env::new();
+    let [words, old] = env.cut();
+    let held = env.hold();
+    let mut p = env.page(LONG);
+    env.waits(&mut p);
+    p.tick("Calculator");
+    p.press(words::REMOVE);
+    p.until("waits", |p| p.says(BUSY));
+    drop(held);
+    p.until("asked", |p| p.says("Cancel"));
+    let looks = env.looks.load(SeqCst);
+    for _ in 0..5 {
+        p.frame(vec![]);
+        let told = p.says(&words) || p.says(&old);
+        assert!(!told, "told behind the question: {:?}", p.said);
+    }
+    assert_eq!(env.looks.load(SeqCst), looks, "nothing begins behind it");
+    p.press("Cancel");
+    p.until("told", |p| p.says(&words) || p.says(&old));
+}
+
+/// The same when the journal was read before, while the page still said something else.
+#[test]
+fn what_is_still_to_tell_waits_for_the_question_too() {
+    let mut old = past((1, 1), &the("Calculator"), PastState::NotKnown);
+    old.cut = true;
+    let log = Shared::default();
+    {
+        let mut log = log.lock().unwrap();
+        (log.past, log.busy) = (vec![old], true);
+    }
+    let mut p = page_with(way(None, &log), whole);
+    p.click(p.at("Calculator"));
+    p.keys(Key::A, Modifiers::COMMAND);
+    p.key(Key::Space);
+    log.lock().unwrap().busy = false;
+    p.until("read", |p| {
+        p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
+    });
+    let told = |p: &Page| p.says("ended while it removed apps") || p.says("hasn't said yet");
+    p.press(words::REMOVE);
+    p.until("asked", |p| p.says("Cancel"));
+    for _ in 0..5 {
+        p.frame(vec![]);
+        assert!(!told(&p), "told behind the question: {:?}", p.said);
+    }
+    p.press("Cancel");
+    p.until("told", told);
+}
+
+/// A yes that can't be carried out just then isn't lost: its question stays, and the next one counts.
+#[test]
+fn a_yes_that_isnt_taken_keeps_its_question() {
+    static GONE: AtomicBool = AtomicBool::new(false);
+    let env = Env::new();
+    let mut p = env.page_of(LONG, || all_but(&GONE));
+    env.settled(&mut p);
+    p.ask(&["Calculator"]);
+    env.gate.shut(true);
+    let ctx = p.ctx.clone();
+    p.st.removing.as_mut().unwrap().look_now(&ctx);
+    p.press("Remove 1 app");
+    assert!(p.says("Cancel"), "the yes is lost: {:?}", p.said);
+    assert!(env.has("Calculator"));
+    env.gate.shut(false);
+    env.settled(&mut p);
+    GONE.store(true, SeqCst);
+    p.press("Remove 1 app");
+    p.until("removed", |p| p.says("Back to the apps"));
+    assert!(!env.has("Calculator"));
 }
