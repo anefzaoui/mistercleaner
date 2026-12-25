@@ -60,6 +60,9 @@ KNOWN LIMITS
 * Everything is in English.
 * Analyze stops at a limit when there is very much to look at. The page then says so and marks the
   items it didn't finish: tick fewer of them and analyze again.
+* Some items in Custom Clean are grey and can't be ticked: they aren't built yet, or what they clean is
+  in a database (Cookies, Internet History, Compact Databases), and this version leaves databases
+  alone. Point at one to see which.
 * Before Windows 10 version 1607 (so on 7, 8, 8.1 and the first versions of 10), a copy started as
   administrator from an ordinary folder makes no crash reports. A bar in the window says so. Start it
   normally instead.
