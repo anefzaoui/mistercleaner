@@ -307,7 +307,7 @@ pub fn unfinished(past: &[Past], now: u64) -> Option<String> {
 
 /// Why an app wasn't put back, for the one named `name`. `left`: how it is known that the Store doesn't
 /// have it any more.
-pub fn not_back(name: &str, _left: Option<LeftStore>, why: &NotBack) -> String {
+pub fn not_back(name: &str, left: Option<LeftStore>, why: &NotBack) -> String {
     match why {
         NotBack::NotKnownYet => format!(
             "{name} can't be put back yet: Windows hasn't said whether it removed it. Try \
@@ -318,10 +318,16 @@ pub fn not_back(name: &str, _left: Option<LeftStore>, why: &NotBack) -> String {
              of apps in a few minutes."
         ),
         NotBack::There => format!("{name} is there already, so nothing was done."),
-        NotBack::Failed => format!(
-            "{name} couldn't be put back: Windows no longer has its files, or couldn't use them. \
-             The Microsoft Store may still have it."
-        ),
+        NotBack::Failed => {
+            let next = match left {
+                None => "The Microsoft Store may still have it.",
+                Some(_) => "Mister Cleaner knows no other way to get it back.",
+            };
+            format!(
+                "{name} couldn't be put back: Windows no longer has its files, or couldn't use them. \
+                 {next}"
+            )
+        }
         NotBack::OtherAccount => {
             format!("{name} was removed for another account, which has to put it back itself.")
         }
