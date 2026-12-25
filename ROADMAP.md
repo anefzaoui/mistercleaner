@@ -164,6 +164,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ So do the tests of a data folder set aside while another program has it open: the time runs from the rename, or the test says when it is over ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the timed tests of the log, the settings, the restore point helper and the channel between two copies of the app: they check what the code did, and only a hang reaches their limits ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
   - ✅ The program takes Windows' own libraries from Windows, most of them at their first use, draws with Windows' own OpenGL only, and says which update a Windows 7 lacks ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - 🔄 On Windows 7 Mister Cleaner stays open while a screen reader or another program listens through UI Automation: an event Windows 7 refuses is left out and named in the log; to be run in the 64-bit Windows 7 test machine ([#345](https://github.com/anefzaoui/mistercleaner/issues/345))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
     - 📋 Software drawing
