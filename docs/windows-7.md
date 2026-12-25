@@ -100,3 +100,22 @@ The fork's branches that hold the pinned commits, `mdm-win7` (0.2.1) and `mdm-wi
 but GitHub may remove a commit no branch holds any more, and then neither this project nor Mister
 Download Manager builds, their old versions included. A new version of the crate gets a new commit
 on top, or a branch of its own.
+
+### Screen readers
+
+Mister Cleaner tells screen readers, and other programs that ask, what its window shows through
+Windows' UI Automation; AccessKit does it. The UI Automation that Windows 7 came with doesn't know
+some of the newer properties, and refuses an event about one. AccessKit's published Windows part
+(`accesskit_windows` 0.35.2) ends the program then, so on Windows 7 Mister Cleaner closed while such a
+program listened ([#345](https://github.com/anefzaoui/mistercleaner/issues/345)).
+
+AccessKit therefore comes from a fork, [anefzaoui/accesskit](https://github.com/anefzaoui/accesskit),
+patched in and pinned by commit, the same commit as Mister Download Manager's (`Cargo.toml` says what
+it changes and when the patch can go). A refused event is left out, and the log says once which one:
+`UI Automation refused ...: left out`. All of AccessKit's crates come from that commit, so there is one
+version of each; a test of the app fails when one of them comes from elsewhere. The fork's branch
+`mdm-windows-refused-events` must never be rewritten or deleted, for the reason above.
+
+It may not be Windows 7's alone: upstream saw Windows Server 2016 not know another, newer property, so
+Windows 8, 8.1 and older Windows 10 versions may refuse one too. After an update of egui or AccessKit, run
+a program that listens beside Mister Cleaner on Windows 7.
