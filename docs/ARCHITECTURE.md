@@ -290,14 +290,14 @@ Windows ends the session, and a normal close sends the clean mark. The monitor w
 and leaves with the app (`<data>\logs\monitor.log`). The next start offers the newest report not
 offered before (`crashes\offered.txt` lists those shown), in a window drawn over the dimmed main
 one: what happened, the report to read, select and copy, Open folder, and Report on GitHub, which
-opens the bug form filled in. The link and the folder are opened by the desktop's own shell
+opens the bug form, empty, to paste the report into. The link and the folder are opened by the desktop's own shell
 (`IShellDispatch2::ShellExecute` of the desktop's shell view, found through `IShellWindows`: the
 documented way to start something as the signed-in user, unelevated); with no desktop shell nothing
 is started, and the window offers to copy the link instead. Nothing of COM's leaves the calls'
 COM scope: a failed call's error is turned into plain text and code before COM ends on the
-thread, since releasing its error object later could reach a DLL already unloaded. The address is kept under 2000
-characters (the shell's documented limit for URLs is 2083), each field cut short and the report cut
-at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
+thread, since releasing its error object later could reach a DLL already unloaded. Nothing of the report is in
+the address: GitHub gets that as the page opens, before the person submits anything. With a memory dump
+beside the report the window says not to attach files from the folder. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
 error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`:
@@ -704,7 +704,7 @@ The app's own files:
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `nowindow.rs` | the window that can't be made: how it ended, the message's words, and the wait while it is open (the box itself is `win32/message.rs`) |
 | `crash.rs` | crash reports, the app's side: starting the monitor, the panic hook, the freeze watchdog, the crash tests, and the monitor's own role |
-| `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
+| `crashui.rs` | the crash report window: the report to offer, the new issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
