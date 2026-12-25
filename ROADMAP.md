@@ -222,6 +222,7 @@ Phase E, the classic cleaner's features done properly:
   - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
     - 📋 Small points left: two entries whose uninstallers are both too long to read count as the same one; an entry in both views whose name differs only in letter case is matched by our own rule, not Windows'; the buttons that stay off have no click test of their own on this page; the spec doesn't say yet where an uninstaller named without a folder is looked for
   - 🔄 Uninstall starts the selected program's own uninstaller, with a question before every start
+    - ✅ Agreed: a program's own uninstaller may be started, which can't be undone by us, with a question before every start ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
     - ✅ The rules for what is started, and when nothing is
     - 🔄 The question, the start and what is said at the end: built and tested with made-up programs; closed in every build until it is proven in test machines
   - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
