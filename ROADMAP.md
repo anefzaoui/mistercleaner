@@ -156,6 +156,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
   - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ One constant for each act that changes a PC, all off today: none can be set while its button starts nothing, and a button that is off takes no click ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
+  - ✅ The licence texts of every library built into the program, gathered from their own sources for the copies people get; one without a text fails by name ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The Windows 7 import list has the functions the next pages need, and CI knows the folders of the release and installer scripts and runs their tests ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
     - ✅ The Windows 7 import list has the six functions that tell which programs are running, for Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
