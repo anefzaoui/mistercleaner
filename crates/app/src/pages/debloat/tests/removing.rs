@@ -640,7 +640,9 @@ fn a_cut_removal_is_said_by_the_page_itself_once() {
     p.until("listed", |p| p.says("Back to the apps"));
     assert!(!p.says(words));
     p.press("Back to the apps");
-    assert!(p.shows("Calculator"), "the list again");
+    p.until("back", |p| {
+        p.shows("Calculator") && !p.says("Back to the apps")
+    });
     drop(reading);
     p.until("ready", |p| {
         p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
