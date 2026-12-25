@@ -1016,7 +1016,7 @@ pub fn load(source: &Source, px: u32, dark: bool) -> Option<Pixels> {
         Source::Package(name) if is_package_name(name) => package_folder(name)
             .filter(|f| local(f))
             .and_then(|f| Root::new(&f))
-            .and_then(|r| plate::picture(&r, px, dark, accent_colour)),
+            .and_then(|r| plate::picture(&r, px, dark)),
         Source::Package(_) => None,
         Source::Extension { profile, id } => {
             extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
@@ -1027,17 +1027,6 @@ pub fn load(source: &Source, px: u32, dark: bool) -> Option<Pixels> {
     };
     p.filter(|p| p.w > 0 && p.h > 0 && p.rgba.iter().skip(3).step_by(4).any(|&a| a > 0))
         .map(|p| fit(p, px))
-}
-
-/// The user's accent colour.
-#[cfg(windows)]
-fn accent_colour() -> Option<[u8; 3]> {
-    crate::win32::accent_colour()
-}
-
-#[cfg(not(windows))]
-fn accent_colour() -> Option<[u8; 3]> {
-    None
 }
 
 #[cfg(windows)]

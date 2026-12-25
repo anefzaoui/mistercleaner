@@ -919,11 +919,11 @@ fn a_package_folder_gives_its_logo_through_its_manifest() {
     .unwrap();
     png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
     let r = root(tmp.path());
-    let p = plate::picture(&r, 32, false, || None).unwrap();
+    let p = plate::picture(&r, 32, false).unwrap();
     assert_eq!((p.w, p.h), (32, 32));
     assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
     // No manifest: nothing.
-    assert!(plate::picture(&root(&tmp.path().join("Assets")), 32, false, || None).is_none());
+    assert!(plate::picture(&root(&tmp.path().join("Assets")), 32, false).is_none());
 }
 
 // ---- Browser extensions' icons. ----
@@ -1019,7 +1019,7 @@ fn a_manifests_path_never_leads_out_of_its_folder() {
         r#"<x Square44x44Logo="..\outside.png"/>"#,
     )
     .unwrap();
-    assert!(plate::picture(&root(&ext), 16, false, || None).is_none());
+    assert!(plate::picture(&root(&ext), 16, false).is_none());
 }
 
 #[test]

@@ -9,11 +9,8 @@ use crate::theme;
 const WHITE: [u8; 3] = [255; 3];
 const BLACK: [u8; 3] = [0; 3];
 const BLUE: [u8; 3] = [0, 99, 177];
-const ACCENT: [u8; 3] = [16, 124, 16];
-
-fn accent() -> Option<[u8; 3]> {
-    Some(ACCENT)
-}
+/// Mister Cleaner's.
+const OUR_BLUE: [u8; 3] = [52, 116, 208];
 
 /// An app's folder: a manifest naming the colour of its tile, and the pictures beside it.
 struct App(tempfile::TempDir);
@@ -57,11 +54,7 @@ impl App {
     }
 
     fn shown(&self, dark: bool) -> Pixels {
-        self.with_accent(dark, accent)
-    }
-
-    fn with_accent(&self, dark: bool, accent: fn() -> Option<[u8; 3]>) -> Pixels {
-        picture(&root(self.0.path()), 32, dark, accent).unwrap()
+        picture(&root(self.0.path()), 32, dark).unwrap()
     }
 }
 
@@ -106,26 +99,22 @@ fn a_tile_colour_can_be_a_name() {
 }
 
 #[test]
-fn a_white_glyph_of_a_transparent_tile_stands_on_the_accent_colour() {
+fn a_white_glyph_of_a_tile_without_a_colour_stands_on_our_blue() {
     // A colour that isn't one counts as none.
     for tile in ["transparent", "Transparent", "", "#12", "no colour"] {
         let app = App::new(tile).glyph(UNPLATED, WHITE);
         let shown = corner_and_middle(&app.shown(false));
-        assert_eq!(shown, (solid(ACCENT), solid(WHITE)), "{tile:?}");
+        assert_eq!(shown, (solid(OUR_BLUE), solid(WHITE)), "{tile:?}");
     }
 }
 
 #[test]
 fn a_plate_never_has_its_glyphs_own_colour() {
-    // A white glyph on a white tile: the accent colour instead.
-    let app = App::new("#FFFFFF").glyph(UNPLATED, WHITE);
-    let shown = corner_and_middle(&app.shown(false));
-    assert_eq!(shown, (solid(ACCENT), solid(WHITE)));
-    // An accent colour as pale, or none to be had: Mister Cleaner's blue.
-    let ours = theme::LIGHT.accent;
-    for accent in [(|| Some([250, 250, 250])) as fn() -> _, || None] {
-        let shown = corner_and_middle(&app.with_accent(false, accent));
-        assert_eq!(shown, (ours.to_array(), solid(WHITE)));
+    // A white glyph on a white tile, or one nearly white: our blue instead.
+    for tile in ["#FFFFFF", "whiteSmoke"] {
+        let app = App::new(tile).glyph(UNPLATED, WHITE);
+        let shown = corner_and_middle(&app.shown(false));
+        assert_eq!(shown, (solid(OUR_BLUE), solid(WHITE)), "{tile}");
     }
 }
 
@@ -196,7 +185,7 @@ fn a_black_glyph_does_not_vanish_in_the_dark_look() {
     // Only a picture for light places, and a tile as black as the glyph.
     let app = App::new("black").glyph(LIGHT_UNPLATED, BLACK);
     let shown = corner_and_middle(&app.shown(true));
-    assert_eq!(shown, (solid(ACCENT), solid(BLACK)));
+    assert_eq!(shown, (solid(OUR_BLUE), solid(BLACK)));
 }
 
 #[test]

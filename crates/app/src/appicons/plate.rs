@@ -5,8 +5,8 @@
 //! which can't be seen on a light row. Windows takes `altform-lightunplated` in light places, and
 //! puts an app without one on a plate, so that it can be seen
 //! (<https://learn.microsoft.com/windows/apps/design/iconography/app-icon-construction>). The
-//! plate's colour is the tile's, the manifest's `BackgroundColor`; for a "transparent" tile, the
-//! user's accent colour.
+//! plate's colour is the tile's, the manifest's `BackgroundColor`; for a "transparent" tile,
+//! Mister Cleaner's blue.
 
 use egui::Color32;
 
@@ -16,8 +16,8 @@ use crate::theme;
 type Rgb = [u8; 3];
 
 /// The list picture of the packaged app installed in `root`, `px` x `px`, for the dark look or
-/// the light one. `accent` gives the user's accent colour, asked only when a plate needs it.
-pub fn picture(root: &Root, px: u32, dark: bool, accent: fn() -> Option<Rgb>) -> Option<Pixels> {
+/// the light one.
+pub fn picture(root: &Root, px: u32, dark: bool) -> Option<Pixels> {
     let xml = root.manifest(&root.dir().join("AppxManifest.xml"))?;
     let logo = manifest_logo(&xml)?;
     let read = |on| png_file(root, &package_asset(root, &logo, px, on)?);
@@ -31,7 +31,7 @@ pub fn picture(root: &Root, px: u32, dark: bool, accent: fn() -> Option<Rgb>) ->
         return Some(fit(own, px));
     }
     let tile = attribute(&xml, "BackgroundColor").and_then(colour);
-    Some(on_plate(fit(own, px), plate(tile, accent, dark)))
+    Some(on_plate(fit(own, px), plate(tile, dark)))
 }
 
 /// Whether anything of `p` can be seen on some ground.
@@ -39,8 +39,8 @@ fn drawn(p: &Pixels) -> bool {
     p.rgba.iter().skip(3).step_by(4).any(|&a| a > 0)
 }
 
-/// The least contrast two colours need to be told apart. Low on purpose: Windows' own accent
-/// colours carry white glyphs from 1.7 up.
+/// The least contrast two colours need to be told apart. Low on purpose: an app's own
+/// colour is given up only where its glyph would vanish.
 const TOLD_APART: f32 = 1.5;
 
 /// How bright a colour is, as the contrast rule of WCAG counts it.
@@ -66,7 +66,8 @@ fn rgb(c: Color32) -> Rgb {
 }
 
 /// Whether `p` can't be seen on the lists of this look: (nearly) all of it is white in the light
-/// look, or black in the dark one. A coloured picture never counts, however pale or dark.
+/// look, or black in the dark one. A picture with colour in it never counts; a very faint tint
+/// (nearly white or nearly black), or colour on less than 2 % of the picture, is no colour here.
 fn vanishes(p: &Pixels, dark: bool) -> bool {
     let look = if dark { &theme::DARK } else { &theme::LIGHT };
     let ground = rgb(look.content_bg);
@@ -86,13 +87,10 @@ fn vanishes(p: &Pixels, dark: bool) -> bool {
     all > 0 && lost * 100 >= all * 98
 }
 
-/// The plate's colour: the tile's, else the user's accent colour, else Mister Cleaner's blue;
-/// never one that the glyph can't be seen on.
-fn plate(tile: Option<Rgb>, accent: fn() -> Option<Rgb>, dark: bool) -> Rgb {
+/// The plate's colour: the tile's, or Mister Cleaner's blue where it has none or one that the glyph can't be seen on.
+fn plate(tile: Option<Rgb>, dark: bool) -> Rgb {
     let glyph = if dark { [0; 3] } else { [255; 3] };
-    let good = |c: &Rgb| told_apart(*c, glyph);
-    tile.filter(good)
-        .or_else(|| accent().filter(good))
+    tile.filter(|c| told_apart(*c, glyph))
         .unwrap_or(rgb(theme::LIGHT.accent))
 }
 
