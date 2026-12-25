@@ -786,7 +786,8 @@ mod tests {
     }
 
     /// The hook records a panic nothing catches (its message, place and thread, no backtrace)
-    /// and the panic goes on; one caught by caught.rs is only logged.
+    /// and the panic goes on; one caught by caught.rs is only logged. Neither keeps the text the
+    /// message quotes.
     #[test]
     fn the_panic_hook_records_the_panic() {
         static SEEN: std::sync::Mutex<Vec<Panic>> = std::sync::Mutex::new(Vec::new());
@@ -805,12 +806,15 @@ mod tests {
         std::panic::set_hook(hook(record, caught));
         let ended = std::thread::Builder::new()
             .name("hook-test".into())
-            .spawn(|| panic!("hook test 7d1f: on purpose"))
+            .spawn(|| panic!("hook test 7d1f: byte index 3 is not a char boundary of `Zoé.txt`"))
             .unwrap()
             .join();
         let answered = std::thread::Builder::new()
             .name("hook-test-caught".into())
-            .spawn(|| crate::caught::catch(|| panic!("hook test 7d1f: caught")).is_err())
+            .spawn(|| {
+                let work = || panic!("hook test 7d1f: caught, when slicing `Zoé.txt`");
+                crate::caught::catch(work).is_err()
+            })
             .unwrap()
             .join();
         let _ = std::panic::take_hook();
@@ -818,7 +822,8 @@ mod tests {
         assert_eq!(answered.ok(), Some(true), "the caught panic wasn't caught");
         let seen = SEEN.lock().unwrap();
         assert_eq!(seen.len(), 1, "{seen:?}");
-        assert_eq!(seen[0].message, "hook test 7d1f: on purpose");
+        let left_out = "hook test 7d1f: byte index 3 is not a char boundary of `(left out)`";
+        assert_eq!(seen[0].message, left_out);
         assert_eq!(seen[0].thread, "hook-test");
         assert!(
             seen[0].location.contains("crash.rs"),
@@ -829,6 +834,8 @@ mod tests {
         let caught = CAUGHT.lock().unwrap();
         assert_eq!(caught.len(), 1, "{caught:?}");
         assert_eq!(caught[0].thread, "hook-test-caught");
+        let left_out = "hook test 7d1f: caught, when slicing `(left out)`";
+        assert_eq!(caught[0].message, left_out);
     }
 
     #[test]

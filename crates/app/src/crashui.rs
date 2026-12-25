@@ -678,11 +678,11 @@ mod tests {
         text::take_drawn().into_iter().map(|d| d.text).collect()
     }
 
-    /// The window warns of the memory dump exactly when there is one, says before anything is opened
+    /// The window warns of a memory dump exactly when there is one, says before anything is opened
     /// that the issue is public, and each line fits.
     #[cfg(windows)]
     #[test]
-    fn the_window_warns_of_the_dump_beside_the_report() {
+    fn the_window_warns_of_a_dump_in_the_reports_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let made = |lines| {
             let r = report("2026-12-17_09-41-07-crash.txt", lines);
@@ -696,7 +696,9 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("is public once you submit it"))
         );
-        std::fs::write(tmp.path().join("2026-12-17_09-41-07-crash.dmp"), b"MDMP").unwrap();
+        assert!(without.iter().any(|l| l.contains("the log's last lines")));
+        // An older report's: the window leads to its folder too.
+        std::fs::write(tmp.path().join("2026-12-02_18-20-00-crash.dmp"), b"MDMP").unwrap();
         let with = drawn(&mut made(3));
         assert!(with.iter().any(|l| l == DUMP), "{with:?}");
         assert!(!with.iter().any(|l| l.contains("too long")), "{with:?}");

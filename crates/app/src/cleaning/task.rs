@@ -438,6 +438,18 @@ mod tests {
         }
     }
 
+    /// Why a task failed goes into the log, whose last lines are in a crash report: the text a panic
+    /// quotes, which can be the name of a person's file, is left out (as Rust 1.95 said it).
+    #[test]
+    fn a_failed_task_names_no_file() {
+        let raw = "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `Zoé.txt`";
+        let rx = spawn("task-test", move || -> () { panic!("{raw}") }, || {});
+        let why = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        let why = why.unwrap_err();
+        assert!(why.starts_with("byte index 3"), "{why}");
+        assert!(!why.contains("txt"), "{why}");
+    }
+
     const INI: &str = "\
 [Alpha Logs *]\nLangSecRef=3024\nDetectFile=%ProgramFiles%\\Alpha\nFileKey1=%LocalAppData%\\Alpha|*.log\n\
 [Beta Cache *]\nLangSecRef=3023\nDetect=HKCU\\Software\\Beta\nFileKey1=%AppData%\\Beta|*.tmp|RECURSE\nRegKey1=HKCU\\Software\\Beta|MRU\n\
