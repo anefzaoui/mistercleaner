@@ -183,14 +183,16 @@ first step out, for comparison, `update` starts as an administrator's copy witho
 and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
 
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
-again for 10 s: a starting copy takes its command once it listens, and an ending one, which
-answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
-the app again at once still leaves one copy. A launch still turned away after 10 s (a copy that
-holds the lock but doesn't take commands) ends, and says why in `logs\launch.log` in the data
-folder (`mcl.log` is the running copy's alone). A lock nobody can take (no data folder, a file in
-its place, an access rule) is not waited for: the copy runs on its own and its log says why. The
-launch passes its right to the foreground on only once the running copy has taken its command,
-to that copy; the window tries to come forward for a second, then flashes its taskbar button.
+again for 35 s, longer than the slowest end: a starting copy takes its command once it listens, and
+an ending one, which answers `gone` once its window has closed, leaves it the lock, so closing the
+window and starting the app again at once still leaves one copy. A launch still turned away after
+that (a copy that holds the lock but doesn't take commands) ends, and says why in `logs\launch.log`
+in the data folder (`mcl.log` is the running copy's alone). The settings are read only with the lock
+held, so a new start never reads them while the last copy still saves. A lock nobody can take (no
+data folder, a file in its place, an access rule) is not waited for: the copy runs on its own and
+its log says why. The launch passes its right to the foreground on only once the running copy has
+taken its command, to that copy; the window tries to come forward for a second, then flashes its
+taskbar button.
 
 When the window closes, the channel's gate closes first, under the lock it hands commands over
 under, and what came before it is taken: a command is either taken by the window, which then
@@ -828,7 +830,7 @@ The app's own files:
 | `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
 | `metrics.rs` | every measured size and position of the window's frame |
 | `fit.rs` | a small screen: the window put inside its free space, and how much smaller the pages are drawn where they wouldn't fit |
-| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
+| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes (the closing window waits 5 s at most and a save that fails then is tried once more; what isn't done is waited for up to 8 s more once the window is gone, and the log says when the change is lost), and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
@@ -845,7 +847,7 @@ The app's own files:
 | `registry/` | the Registry section's work behind its page (#20): the scan on a thread of its own (progress, cancel), the issues with their ticks, `place.rs` whether something is at a path (behind a link to another drive, or on a disk mounted on a folder, nobody can tell), `save.rs` the list as a text file, written on a thread of its own, `demo.rs` a made-up PC. A debug or `dev` build scans only that one unless `MCL_REGISTRY_REAL=1` says otherwise, for a test machine; `MCL_REGISTRY_DEMO` shows the page's states |
 | `win32/leftovers.rs` | part of `win32.rs`'s module: what the Registry scan asks this PC, for reading only: keys and values as the change engine reads them (no link key is followed; `mcl-registry` asks for the account's classes by their real name), files as the Tools pages judge them, and whether the account's profile roams (userenv.dll's `GetProfileType`, looked up at run time) |
 | `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry and removing apps today; fixing the registry comes through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it. Whether this is one says `win32.rs`'s `in_a_virtual_machine`, from the maker and the model in the firmware's own table: the registry's copy of them is empty on Windows 7 there |
-| `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once |
+| `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once, also one that Windows couldn't put on the disk; that one is told as open, never as made or as unchanged |
 | `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |

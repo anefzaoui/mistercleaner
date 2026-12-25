@@ -55,9 +55,14 @@ impl Shared {
     }
 
     /// [`Shared::flush`], with what the last write couldn't save handed over again. True when
-    /// nothing is left to write.
+    /// nothing is left to write. Once the store has gone, the writer thread does that by itself
+    /// and its end is waited for.
     pub(crate) fn last_call(&self, deadline: Instant) -> bool {
         let mut s = lock(&self.state);
+        if s.stop || s.ended {
+            drop(s);
+            return self.wait_for_the_end(deadline);
+        }
         if s.waiting.is_none()
             && let Some(bytes) = s.failed.take()
         {
@@ -67,6 +72,16 @@ impl Shared {
         }
         drop(s);
         self.flush(Some(deadline)) && lock(&self.state).failed.is_none()
+    }
+
+    /// Wait until `deadline` for the writer thread to end. True when nothing is left to write.
+    fn wait_for_the_end(&self, deadline: Instant) -> bool {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (s, _) = self
+            .cv
+            .wait_timeout_while(lock(&self.state), left, |s| !s.ended)
+            .unwrap_or_else(|e| e.into_inner());
+        s.ended && s.failed.is_none()
     }
 }
 
@@ -80,8 +95,10 @@ struct State {
     writing: bool,
     /// Write what is waiting now ([`Saver::flush`]), also when nobody waits for it any more.
     hurry: bool,
-    /// The store is going: write what is waiting, then end.
+    /// The store is going: write what is waiting, try once more what couldn't be saved, then end.
     stop: bool,
+    /// The writer thread has ended, or there is none: nothing is written any more.
+    ended: bool,
     /// The last write's outcome, not yet taken.
     outcome: Option<Result<(), String>>,
     /// What the last write couldn't save.
@@ -137,6 +154,7 @@ impl Saver {
                     .map(Mutex::new)
             }
         };
+        lock(&shared.state).ended = inline.is_some();
         Saver {
             shared,
             inline,
@@ -151,6 +169,7 @@ impl Saver {
             let r = file::write(&self.path, &bytes, &mut disk);
             let mut s = lock(&self.shared.state);
             s.writes += u64::from(matches!(r, Ok(true)));
+            s.failed = r.is_err().then_some(bytes);
             s.outcome = Some(r.map(drop).map_err(|e| e.to_string()));
             return;
         }
@@ -219,17 +238,19 @@ impl Saver {
         !waited.timed_out()
     }
 
-    /// Write what is waiting (until `deadline`), then end the thread once it has nothing left.
-    pub(crate) fn stop(&self, deadline: Instant) {
-        self.flush(Some(deadline));
+    /// Have what is waiting written, what couldn't be saved tried once more and the thread end, and
+    /// wait for that until `deadline`; the thread goes on after it. True when all was written.
+    pub(crate) fn stop(&self, deadline: Instant) -> bool {
         lock(&self.shared.state).stop = true;
         self.shared.cv.notify_all();
+        self.shared.wait_for_the_end(deadline)
     }
 }
 
 /// The writer thread's loop.
 fn run(shared: &Shared, p: &std::path::Path, mut disk: Disk, timing: Timing) {
     let mut s = lock(&shared.state);
+    let mut tried_again = false;
     loop {
         if let Some(bytes) = s.fresh.take() {
             s.writing = true;
@@ -246,6 +267,17 @@ fn run(shared: &Shared, p: &std::path::Path, mut disk: Disk, timing: Timing) {
         }
         let Some(first) = s.first_change.filter(|_| s.waiting.is_some()) else {
             if s.stop {
+                // Nobody sees this failure in the window any more, nor asks for another try.
+                if !std::mem::replace(&mut tried_again, true)
+                    && let Some(bytes) = s.failed.take()
+                {
+                    s.waiting = Some(bytes);
+                    s.first_change = Some(Instant::now());
+                    s.last_change = s.first_change;
+                    continue;
+                }
+                s.ended = true;
+                shared.cv.notify_all();
                 return;
             }
             s = shared.cv.wait(s).unwrap_or_else(|e| e.into_inner());

@@ -232,6 +232,7 @@ impl State {
                 listed.entries[0].on = Some(false);
                 self.switching.made_up(&listed.entries[0], false);
             }
+            "open" => self.switching.made_up_open(&listed.entries[0]),
             "closed" => self.switching.close(),
             "tasks" => self.tab = 1,
             "menu" => self.tab = 2,

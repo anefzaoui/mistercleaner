@@ -65,6 +65,7 @@ changelog says.
     - ✅ A copy started as administrator has options, a log and crash reports of its own, in a folder only administrators can open, and uses the person's theme, language and last section until they are changed there; the person's own folder is never touched ([#177](https://github.com/anefzaoui/mistercleaner/issues/177))
     - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
     - ✅ A setting changed just before signing out is waited for on a slow disk too: a second at Windows' question, three at the end itself; its test waits for the write, not for time; one made while that wait goes on is written with it ([#259](https://github.com/anefzaoui/mistercleaner/issues/259))
+    - ✅ A change made just before closing isn't lost without a word on a busy disk: a save that fails while the window closes is tried once more, one that takes longer than the window waits is waited for once it is gone, for a limited time, and the log says when it couldn't be saved ([#352](https://github.com/anefzaoui/mistercleaner/issues/352))
   - ✅ Mister Cleaner's own files are never cleaned, and the staging files a killed write leaves are swept at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
     - ✅ Its data, program and change engine folders are left out by Analyze itself, whatever an item says, also through short names, links and hard links to its files, and registry values that name them; when it can't be sure where they are, Analyze doesn't run and the page says why, and the list is checked again when cleaning asks for it
     - ✅ One list of its own places for Analyze and for the change engine, which does the cleaning: this copy's folders, the fixed places every copy of this account's shares and the person's own changes are on it, and a place that can't be told stops both ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
@@ -251,7 +252,7 @@ Phase E, the classic cleaner's features done properly:
   - 🔄 Switching an entry on or off, through the change engine with an exact undo
     - 🔄 The account's own entries, on Windows 8 and later: built, and off in every release until it has passed in the test machines
       - ✅ A test machine is known by its firmware, so one with Windows 7 is known too; anything else, or no answer, keeps it closed
-      - 📋 A switch the engine couldn't settle at the next start (a power cut, and Windows couldn't put the registry on the disk) is told as open, with its undo, before this is switched on
+      - ✅ A switch that Windows couldn't put on the disk, right after it or at the next start, is told as open, with its undo, and one that hit another entry is taken back all the same
     - 📋 The whole computer's entries, with an administrator's rights
     - 📋 Scheduled tasks, once they are listed
     - 📋 Windows 7, whose System Configuration takes an entry out of its place

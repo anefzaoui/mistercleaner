@@ -572,6 +572,8 @@ fn unknown_keys_survive_a_save() {
 #[derive(Default)]
 struct Faulty {
     fail_sync: bool,
+    /// How many flushes fail before the disk works (again).
+    fail_syncs: Mutex<u32>,
     /// Where a failing flush leaves a folder.
     in_the_way: Option<PathBuf>,
     die_at_rename: bool,
@@ -598,7 +600,11 @@ impl craft_atomic::AtomicFs for Faulty {
             std::fs::create_dir(p)?;
             std::fs::write(p.join("x"), b"x")?;
         }
-        if self.fail_sync {
+        let mut left = self.fail_syncs.lock().unwrap();
+        let one = *left > 0;
+        *left = left.saturating_sub(1);
+        drop(left);
+        if self.fail_sync || one {
             return Err(io::Error::other("the disk went away"));
         }
         craft_atomic::RealFs.sync(file)
@@ -658,6 +664,47 @@ fn a_write_that_fails_midway_keeps_the_last_good_file() {
         names_in(dir.path())
     );
     drop(s);
+    assert_eq!(settings_at(dir.path()).get().last_section, n(1));
+}
+
+/// A save that fails as the store goes, when nobody looks at its outcome any more, is tried once
+/// more (#352).
+#[test]
+fn a_save_that_fails_as_the_store_goes_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    save_n(dir.path(), 1);
+    let once = Faulty {
+        fail_syncs: Mutex::new(1),
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(once));
+    let last = s.last_call();
+    s.edit(|s| s.last_section = n(2)).unwrap();
+    drop(s);
+    // A busy disk may take longer than the store that goes waits.
+    assert!(last.save(Duration::from_secs(60)), "something is left");
+    assert_eq!(settings_at(dir.path()).get().last_section, n(2));
+}
+
+/// One that fails again ends there: the last call says so at once, without waiting for more (#352).
+#[test]
+fn a_save_that_keeps_failing_as_the_store_goes_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    save_n(dir.path(), 1);
+    let twice = Faulty {
+        fail_syncs: Mutex::new(2),
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(twice));
+    let last = s.last_call();
+    s.edit(|s| s.last_section = n(2)).unwrap();
+    drop(s);
+    let start = Instant::now();
+    assert!(!last.save(Duration::from_secs(600)), "not saved");
+    assert!(
+        start.elapsed() < Duration::from_secs(300),
+        "waited for nothing"
+    );
     assert_eq!(settings_at(dir.path()).get().last_section, n(1));
 }
 

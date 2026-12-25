@@ -67,6 +67,9 @@ pub enum After {
     TakenBack(Now),
     /// The same, and it couldn't be taken back.
     Left(Now, UndoError),
+    /// The same entry, and Windows couldn't put its record on the disk: the change stays open in the
+    /// journal, and nobody can say yet that it was made.
+    Unsettled,
 }
 
 /// What came of undoing one change.
@@ -345,7 +348,8 @@ fn serve<S: System>(
     }
 }
 
-/// Looks at each change that was made: one that hit another entry than the agreed one is taken back.
+/// Looks at each change that was made, or that nobody can say was made or not: one that hit another
+/// entry than the agreed one is taken back.
 fn looked_after<S: System>(
     engine: &mut Own<S>,
     preview: &Preview,
@@ -354,7 +358,9 @@ fn looked_after<S: System>(
     watch: &Watch,
 ) -> Vec<(u32, After)> {
     let mut out = Vec::new();
-    for n in report.done.iter().copied() {
+    let done = report.done.iter().map(|n| (*n, true));
+    let unknown = report.unknown.iter().map(|(n, _)| (*n, false));
+    for (n, settled) in done.chain(unknown) {
         let Some(item) = preview.items().get(n as usize - 1) else {
             continue;
         };
@@ -365,6 +371,8 @@ fn looked_after<S: System>(
                 Ok(()) => After::TakenBack(now),
                 Err(e) => After::Left(now, e),
             }
+        } else if !settled {
+            After::Unsettled
         } else if now.on() == wants(&item.change) {
             After::AsAsked
         } else {
@@ -404,6 +412,11 @@ fn undo<S: System>(
             continue;
         }
         let undid = match engine.undo_change(batch, *n, UndoOptions::default()) {
+            // Written in the running Windows all the same: whose record it is now counts more.
+            Err(e @ UndoError::NotOnDisk(_)) => match watch(change) {
+                now if was.same(&now) => Undid::Failed(e),
+                now => Undid::Replaced(now),
+            },
             Err(e) => Undid::Failed(e),
             Ok(()) => {
                 let now = watch(change);
@@ -425,9 +438,12 @@ fn undo<S: System>(
 /// It failed, and what it was to change isn't as it was before.
 pub const PARTLY: Status = Status::Failed { partial: true };
 
-/// The changes of `batch` that stand or may, with their numbers: what an undo is offered for.
+/// The changes of `batch` that stand or may, with their numbers: what an undo is offered for. Also
+/// one that Windows couldn't put on the disk yet, or its undo: the engine undoes both.
 pub fn standing(batch: &BatchView) -> Vec<(u32, Change)> {
-    let stands = |s: &&StepView| s.status == Status::Done || s.status == PARTLY;
+    let stands = |s: &&StepView| {
+        matches!(s.status, Status::Done | Status::Pending | Status::Undoing) || s.status == PARTLY
+    };
     let steps = batch.steps.values().filter(stands);
     steps.map(|s| (s.seq, s.step.change.clone())).collect()
 }
