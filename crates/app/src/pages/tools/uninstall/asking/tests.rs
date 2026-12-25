@@ -196,10 +196,11 @@ fn a_closed_button_says_so_and_does_nothing() {
     assert!(OFF != OTHERS_OFF && page.started().is_empty());
 }
 
-/// The real desk, on this PC, in a Hyper-V machine or not: nobody asked for it to be open. (The
-/// page as tests make it has the made-up programs' desk.)
+/// The real desk, on this PC, in a Hyper-V machine or not: closed for every test, although it is open
+/// for people. (The page as tests make it has the made-up programs' desk.)
 #[test]
 fn the_page_as_it_comes_is_closed() {
+    const { assert!(crate::abilities::UNINSTALL) };
     assert!(!Here.is_open());
     let mut page = Page::new();
     page.st.asking = Asking::on(Arc::new(Here));

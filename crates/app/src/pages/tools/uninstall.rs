@@ -1,7 +1,7 @@
 //! Tools > Uninstall (#21): the installed programs, in the reference's layout
 //! (docs/spec/uninstall.md). Uninstall starts the selected program's own uninstaller, after a
-//! question ([`asking`]); it is off outside test machines until that is proven. The other buttons
-//! that would change something are off until each has its own way back.
+//! question ([`asking`]). The other buttons that would change something are off until each has its
+//! own way back.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -37,10 +37,10 @@ const COLS: [Col; 5] = [
     Col::new("Version", 160.0),
 ];
 
-/// Why the buttons beside the list are off.
+/// Why the buttons beside the list are off where no uninstaller is started: outside Windows.
 const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now.";
 
-/// The same once Uninstall works.
+/// The same where Uninstall works.
 const OTHERS_OFF: &str = "Repair, Rename, Delete and saving the list aren't available yet.";
 
 /// Beside an uninstaller that is open, for one that never closes.
@@ -482,12 +482,6 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.table = own;
     st.shown = shown;
 
-    // The button and the start behind it are there, and open in a test machine only. This goes, and
-    // the constant is set, once the start is proven there.
-    const _: () = assert!(
-        !crate::abilities::UNINSTALL,
-        "the start of an uninstaller isn't proven yet"
-    );
     let open = st.asking.is_open();
     let mut offs = vec![("Repair", 141.0), ("Rename", 179.0), ("Delete", 217.0)];
     if open {

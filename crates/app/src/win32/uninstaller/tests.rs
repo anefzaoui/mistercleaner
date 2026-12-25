@@ -4,8 +4,8 @@
 use super::super::{in_a_virtual_machine, tests::scratch};
 use super::*;
 
-/// Not opened: only a test build that was asked to, and only in a virtual machine: somebody's work
-/// machine may be one too. A release doesn't even ask.
+/// Not opened, as for every test: only a test build that was asked to, and only in a virtual machine:
+/// somebody's work machine may be one too. A release doesn't even ask.
 #[test]
 fn it_is_closed_outside_a_test_build_asked_to_in_a_virtual_machine() {
     for (opened, test_build, asked, machine, may) in [
@@ -30,8 +30,8 @@ fn only_a_plain_yes_asks_for_it() {
     }
 }
 
-/// This very build, a test build, on the PC it runs on: nobody asked, so a Hyper-V machine is closed
-/// as well.
+/// This very build, the tests' own, on the PC it runs on: closed although the constant is open, and as
+/// nobody asked, a Hyper-V machine is closed as well.
 #[test]
 fn this_pc_starts_none() {
     assert!(!is_open());
@@ -162,8 +162,10 @@ fn one_place_starts_and_one_place_says_yes() {
     assert_eq!(text(page).matches(".yes()").count(), 1);
     // The constant is asked where the start is, not only at the button.
     let packed: String = text(starter).split_whitespace().collect();
-    let asks = "may_start(crate::abilities::UNINSTALL,";
+    let asks = "may_start(opened,test_build,";
     assert_eq!(packed.matches(asks).count(), 1);
+    let opened = "letopened=crate::abilities::UNINSTALL&&!cfg!(test);";
+    assert_eq!(packed.matches(opened).count(), 1);
     assert_eq!(text(starter).matches("may_start(").count(), 2);
     assert_eq!(text(starter).matches("by_the_shell(").count(), 2);
     assert_eq!(text(starter).matches("by_its_path(").count(), 2);
