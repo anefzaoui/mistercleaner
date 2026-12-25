@@ -2,7 +2,7 @@
 
 use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 
-use super::heading;
+use super::{heading, soon};
 use crate::nav::Page;
 use crate::prefs::Kept;
 use crate::text::{self, UI, UI_BOLD};
@@ -11,16 +11,73 @@ use crate::widgets::fill_px;
 
 /// Draws the page, with the theme in use; the one just picked, if any.
 pub fn options_page(ui: &mut Ui, r: Rect, pg: Page, theme: Choice, kept: Kept) -> Option<Choice> {
-    heading(
-        ui,
-        r,
-        pg.label,
-        "Placeholder: these settings come with the features they change.",
-    );
-    if pg.id == "settings" {
-        return theme_picker(ui, r, theme, kept);
+    match pg.id {
+        "settings" => {
+            heading(
+                ui,
+                r,
+                pg.label,
+                "More settings come with the features they change.",
+            );
+            return theme_picker(ui, r, theme, kept);
+        }
+        "about" => {
+            heading(ui, r, pg.label, "");
+            about(ui, r);
+        }
+        id => {
+            heading(ui, r, pg.label, "");
+            soon::under_heading(ui, r, will_hold(id));
+        }
     }
     None
+}
+
+/// "About": which program this is, whose, under which licence, and where to turn.
+fn about(ui: &Ui, r: Rect) {
+    let t = theme::get();
+    let version = format!("Mister Cleaner {}", crate::app::version_line());
+    for (i, words) in [
+        version.as_str(),
+        "Copyright (c) 2026 Ahmed Nefzaoui",
+        "Free software under the GNU General Public License, version 3 or later, with no warranty.",
+        "Its source, and the place to report a problem: https://github.com/anefzaoui/mistercleaner",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        soon::line(
+            ui,
+            r.min + vec2(16.0, 44.0 + 20.0 * i as f32),
+            words,
+            t.text,
+        );
+    }
+}
+
+/// What a page that isn't built yet will hold.
+fn will_hold(id: &str) -> &'static [&'static str] {
+    match id {
+        "cookies" => &["Here you will choose the cookies that cleaning leaves alone."],
+        "include" => &["Here you will add files and folders of your own to what is cleaned."],
+        "exclude" => &["Here you will choose files and folders that are never cleaned."],
+        "scheduling" => &["Here you will choose set times, such as once a week."],
+        "smart" => {
+            &["Here you will choose when Mister Cleaner tells you there is something to clean."]
+        }
+        "users" => &["Here you will choose whose accounts on this PC are cleaned."],
+        "updates" => &[
+            "Here you will choose how Mister Cleaner looks for a newer version.",
+            "Today it looks only when you click \"Check for updates\", below.",
+        ],
+        "advanced" => &["Here you will find finer settings, for people who want them."],
+        "privacy" => &[
+            "Here you will choose what Mister Cleaner may send.",
+            "Today it sends nothing by itself. It asks GitHub for the latest version when you click",
+            "\"Check for updates\", and a crash report goes out only if you send it.",
+        ],
+        _ => &[],
+    }
 }
 
 /// "Theme": Follow Windows, Light or Dark, three joined buttons; the picked one is blue. It
@@ -102,4 +159,18 @@ pub const NOT_YET: &str = "Not saved yet: Mister Cleaner tries again when it clo
 /// A theme button's own id (its keyboard focus is kept by it).
 pub fn theme_id(c: Choice) -> Id {
     Id::unique(("mcl-theme", c.id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nav::OPTIONS;
+
+    #[test]
+    fn every_page_is_built_or_says_what_it_will_hold() {
+        for p in OPTIONS {
+            let built = ["settings", "about"].contains(&p.id);
+            assert_eq!(will_hold(p.id).is_empty(), built, "{}", p.id);
+        }
+    }
 }

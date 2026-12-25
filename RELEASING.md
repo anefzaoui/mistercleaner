@@ -64,14 +64,27 @@ Read the section through before merging: it is what users read.
 A test version is not a release. It is a copy of the default branch as it is that day, made so that
 a few people can try it, and it differs from a release in all that makes one:
 
-- its version is an `X.Y.Z-pre.N`, and each new test version gets the next `N`;
-- it is built on a maintainer's computer, from a commit that is on the default branch, and its
-  read-me names that commit;
+- its version is an `X.Y.Z-pre.N`. Every copy handed out has a number of its own: right after one
+  went out, a pull request raises `N` on the default branch, so that nothing built later shows the
+  number of a copy people already have;
+- it is built on a maintainer's computer by `tools/release/build-zip.ps1`, from a commit that is on
+  the default branch; its read-me and its crash reports name that commit;
+- the script makes no zip of a program that wouldn't start on another PC: one that uses a function
+  Windows 7 doesn't have, or that needs a library Windows doesn't bring from the start;
 - it isn't signed, and its read-me says so and what Windows shows because of it;
 - it gets no tag and no release on GitHub, and the update check never offers it.
 
-Its read-me also says what was tested and what wasn't. Where a test version is offered, and to whom,
-is the maintainer's decision each time.
+Its read-me (`tools/release/README.txt`) also says what works, what doesn't yet, its known limits,
+what was tested and what wasn't: it is read again beside the app for every copy. What is true of one
+copy only fills its open `{places}`: what Windows shows at the first start (`warnings`), where the
+copy is given out (`where`), the faults known that day (`known`) and what was tested (`tested`).
+Those texts are in `tools/release/this-copy.txt`: a first line `version X.Y.Z-pre.N`, then each
+place's name in square brackets with its text below. The script makes no zip for people while one is
+missing, or while the file names another version. The read-me's list of pages says of each whether
+it works, only reads or is empty: go through it in the app right before the zip is made. The script
+checks that every page is named, that the read-me says of each act in `crates/app/src/abilities.rs`
+whether the app can do it yet, and that the act's page is listed as one that works exactly while it
+can. Where a test version is offered, and to whom, is the maintainer's decision each time.
 
 ## Opening the next cycle
 

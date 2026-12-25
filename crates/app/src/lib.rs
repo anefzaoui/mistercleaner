@@ -2,6 +2,7 @@
 //! asks for (the app's window, a developer's measurement, the crash monitor), as Mister Download
 //! Manager's does. `main.rs` only calls it.
 
+mod abilities;
 mod app;
 mod appicons;
 mod bottom_bar;
@@ -11,6 +12,8 @@ mod cleaning;
 mod crash;
 mod crashui;
 mod facts;
+#[cfg(windows)]
+mod fit;
 mod icons;
 mod instance;
 mod list;
@@ -19,6 +22,7 @@ mod nav;
 mod navlist;
 mod notice;
 mod nowindow;
+mod own_changes;
 mod own_places;
 mod pages;
 mod prefs;
@@ -156,13 +160,17 @@ fn role(args: &[String]) -> Role {
 
 /// The desktop program (`main.rs`).
 pub fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let role = role(&args);
+    // Before anything else, whatever this start is.
     #[cfg(windows)]
-    if matches!(role, Role::CrashMonitor | Role::RestorePoint) {
-        win32::own::system_dlls_only();
+    win32::first::step();
+    #[cfg(windows)]
+    let may_start = win32::first::may_start();
+    let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if let Err(no) = may_start {
+        return refused(&no, role(&args));
     }
-    match role {
+    match role(&args) {
         Role::Measure => {
             #[cfg(windows)]
             text::measure(
@@ -213,6 +221,19 @@ pub fn main() -> std::process::ExitCode {
     }
 }
 
+/// A start that doesn't go on (win32/first.rs): the app says why in a plain message, a helper only
+/// fails. Nothing was opened or written yet, so there is no log to name either.
+#[cfg(windows)]
+fn refused(no: &nowindow::NoWindow, role: Role) -> std::process::ExitCode {
+    eprintln!("Error: {}", no.why);
+    if role == Role::App
+        && let Some(message) = show_message(nowindow::TITLE, &nowindow::words(no.cause, None))
+    {
+        message.wait();
+    }
+    std::process::ExitCode::FAILURE
+}
+
 /// Debug builds only: `MCL_ZOOM=1.5` (or 2...) draws the whole window that much larger, as a
 /// display at 150 % (200 %...) would, so screenshots show the high-DPI drawing on any screen.
 /// Release builds follow the display's own scale only.
@@ -256,6 +277,19 @@ fn window_size(asked: Option<[f32; 2]>) -> ([f32; 2], [f32; 2]) {
     (size, [default[0].min(size[0]), default[1].min(size[1])])
 }
 
+/// Puts the new window inside its screen (#335). The zoom to draw with: `zoom`, or less where a page
+/// wouldn't fit. Done once, at the start: a window that goes to another screen isn't fitted again.
+#[cfg(windows)]
+fn fitted(cc: &eframe::CreationContext<'_>, zoom: f32) -> f32 {
+    win32::fit_to_screen(cc);
+    let scale = cc.egui_ctx.native_pixels_per_point().unwrap_or(1.0) * zoom;
+    let shrink = win32::client_size(cc).map_or(1.0, |s| fit::shrink(s.map(|n| n / scale)));
+    if shrink < 1.0 {
+        tracing::info!("a small screen: everything is drawn at {shrink:.2} of its size");
+    }
+    zoom * shrink
+}
+
 /// The main window, unless another copy runs: then this launch hands it its command line
 /// (instance.rs) and ends. When the window can't be made, a message says so (nowindow.rs). With the
 /// running copy's lock, for the caller to let go of.
@@ -294,6 +328,8 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         .with_icon(Arc::new(window_icon()))
         .with_inner_size([size[0] * zoom, size[1] * zoom])
         .with_min_inner_size([min[0] * zoom, min[1] * zoom]);
+    #[cfg_attr(not(windows), allow(unused))]
+    let mut placed = false;
     // MCL_POS=x,y: where a test copy's window opens (tools/dev/shot.ps1 opens it off every
     // screen, not activated, so screenshots never disturb the desktop).
     if let Some((x, y)) = std::env::var("MCL_POS").ok().and_then(|v| {
@@ -301,19 +337,29 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
     }) {
         viewport = viewport.with_position([x, y]).with_active(false);
+        placed = true;
     }
     let options = eframe::NativeOptions {
         viewport,
         // Flat colours stay flat: dithering would change single pixels of every fill.
         dithering: false,
+        // Windows' own OpenGL, which it has loaded by now (win32/first.rs).
+        wgl_only: true,
         ..Default::default()
     };
+    #[cfg(windows)]
+    let ready = win32::first::before_the_window();
+    #[cfg(not(windows))]
+    let ready = Ok(());
     let (for_window, running) = (inbox.clone(), &instance);
     let make = move |up: nowindow::Up| {
         let create: eframe::AppCreator<'_> = Box::new(move |cc| {
             #[cfg(windows)]
             win32::title_bar(cc, choice.dark(app::system_dark()));
             cc.egui_ctx.set_fonts(fonts());
+            // A test copy opens off every screen on purpose, at the size it was asked for.
+            #[cfg(windows)]
+            let zoom = if placed { zoom } else { fitted(cc, zoom) };
             cc.egui_ctx.set_zoom_factor(zoom);
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let inbox = for_window.take().ok_or("the window was made twice")?;
@@ -328,11 +374,13 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             app.keep_in(prefs);
             let shell = instance::Shell::new(app, inbox);
             up.made();
+            #[cfg(windows)]
+            win32::first::log_the_window_s();
             Ok(Box::new(shell))
         });
         eframe::run_native("Mister Cleaner", options, create)
     };
-    let result = nowindow::open(make);
+    let result = ready.and_then(|()| nowindow::open(make));
     if let Err(no) = &result {
         tracing::error!("the window ended with an error: {}", no.why);
         eprintln!("Error: {}", no.why);
