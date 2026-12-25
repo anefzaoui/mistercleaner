@@ -30,6 +30,9 @@ const AGAIN: Duration = Duration::from_millis(500);
 /// is to begin long after the person said so.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+// `words::WAITS_SHORTLY` says them.
+const _: () = assert!(PATIENCE.as_secs() == 10);
+
 /// How removing works here: closed and why, who does it, and who opens the Store.
 pub struct Way {
     pub closed: Option<Closed>,
@@ -249,10 +252,23 @@ impl Removing {
         self.doing == Doing::Nothing
     }
 
+    /// Whether the page may begin or say something by itself. Behind a question it does neither: a
+    /// look would be in the way of the yes, and what is said would go unseen.
+    fn by_itself(&self) -> bool {
+        self.still() && self.question.is_none()
+    }
+
     /// For tests: nothing is under way or waited for, and the journal was read.
     #[cfg(test)]
     pub fn at_rest(&self) -> bool {
         self.still() && self.looked && self.look_at.is_none()
+    }
+
+    /// For tests: a look at the journal begins now, whatever else is open.
+    #[cfg(test)]
+    pub fn look_now(&mut self, ctx: &egui::Context) {
+        assert!(self.worker.start(ctx, Order::Look), "nothing is under way");
+        self.doing = Doing::Looking;
     }
 
     /// What the list told of its boxes and keys: `rows` are the rows shown.
@@ -342,7 +358,7 @@ impl Removing {
         self.go_on(ctx);
         if self.boxes(other)
             && !self.looked
-            && self.still()
+            && self.by_itself()
             && self.may_look(ctx)
             && self.worker.start(ctx, Order::Look)
         {
@@ -351,7 +367,7 @@ impl Removing {
         let again = std::mem::take(&mut self.again);
         let again = self.news(ctx, icons) || again;
         // Nobody need open the results to hear of a removal that was cut.
-        if self.untold && !self.told && !self.results && self.note.is_none() {
+        if self.untold && !self.told && !self.results && self.note.is_none() && self.by_itself() {
             self.note = words::unfinished(&self.past, now());
             self.told = true;
         }
@@ -532,17 +548,20 @@ impl Removing {
             None => return,
             Some(Answer::Look(page)) => return (self.open)(&page),
             Some(Answer::Cancel) => {}
-            Some(Answer::Remove(agreed)) => self.remove(ui.ctx(), agreed),
+            // A yes that can't be carried out now isn't lost: the question stays for it.
+            Some(Answer::Remove(agreed)) => {
+                if !self.remove(ui.ctx(), agreed) {
+                    return;
+                }
+            }
         }
         self.question = None;
     }
 
-    /// Removes the apps the person said yes to.
-    fn remove(&mut self, ctx: &egui::Context, agreed: Vec<Asked>) {
+    /// Removes the apps the person said yes to. False when it wasn't taken: another order is under way.
+    fn remove(&mut self, ctx: &egui::Context, agreed: Vec<Asked>) -> bool {
         let n = agreed.len();
-        if n > 0 {
-            self.give(ctx, Order::Remove(agreed), Doing::Removing(n));
-        }
+        n == 0 || self.give(ctx, Order::Remove(agreed), Doing::Removing(n))
     }
 
     /// Tries to put the app `name` of `family` back.
@@ -554,8 +573,14 @@ impl Removing {
 
     /// What is under way, in words.
     fn at_work(&self) -> Option<String> {
-        if self.given.as_ref().is_some_and(|g| g.again.is_some()) {
-            return Some(words::WAITS.to_owned());
+        if let Some(given) = &self.given
+            && given.again.is_some()
+        {
+            let words = match given.order {
+                Order::Remove(_) | Order::PutBack(_) => words::WAITS_SHORTLY,
+                Order::Ask(_) | Order::Look => words::WAITS,
+            };
+            return Some(words.to_owned());
         }
         Some(match &self.doing {
             Doing::Nothing | Doing::Looking => return None,
