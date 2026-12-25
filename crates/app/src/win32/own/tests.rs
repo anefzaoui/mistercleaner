@@ -191,22 +191,17 @@ fn the_crash_monitor_is_started_through_here() {
 #[test]
 #[ignore = "the stand-in app starts it"]
 fn stand_in_helper() {
-    use windows_sys::Win32::System::LibraryLoader::{
-        GetModuleFileNameW, GetModuleHandleW, LoadLibraryW,
-    };
-    system_dlls_only();
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, LoadLibraryW};
+    super::super::first::step();
     let own = std::env::current_exe().unwrap();
     let own = own.parent().unwrap().to_owned();
-    let place = |name: &str, load: bool| {
+    let place = |name: &str| {
         let name = super::super::wide(name);
         let mut path = vec![0u16; 1024];
         // SAFETY: NUL-terminated names; `path` holds its length.
         let n = unsafe {
-            let module = if load {
-                LoadLibraryW(name.as_ptr())
-            } else {
-                GetModuleHandleW(name.as_ptr())
-            };
+            // The one it has already, when it has one.
+            let module = LoadLibraryW(name.as_ptr());
             if module.is_null() {
                 return "nowhere";
             }
@@ -220,8 +215,8 @@ fn stand_in_helper() {
     };
     println!(
         "{HELPER}{IMPORTED} from {}, {NOT_WINDOWS} from {}",
-        place(IMPORTED, false),
-        place(NOT_WINDOWS, true)
+        place(IMPORTED),
+        place(NOT_WINDOWS)
     );
 }
 

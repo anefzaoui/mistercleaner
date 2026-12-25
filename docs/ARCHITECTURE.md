@@ -156,6 +156,32 @@ and its channel: another launch brings the message forward (or gets it again, wh
 closing), `/exit` closes it. The program then ends with exit code 1. A test copy
 (`MCL_NO_FOREGROUND=1`), and a copy started where nobody sees a window (by a service), only log it.
 
+Every start begins with `win32/first.rs`, before the command line is read: a library that is asked
+for by its name alone after that is looked for in Windows' folder only. A library this doesn't
+cover on Windows 7 (`UNHEEDING`) is loaded ahead, by its full path. If that fails, a copy with
+administrator rights ends (the app says so, a helper only fails) and one without them goes on (the
+app logs it, a helper writes nothing); a Windows that hasn't got the library is no failure. Windows
+loads the few the program needs from the start before any line of ours, so they are kept few: the
+others are loaded at their first use, by their full path (`build.rs`, `LATE`). The linker makes one
+table of a library's first uses only when all its import libraries spell its name alike, so
+Microsoft's are copied with ours (`one_spelling` there); `tests/late/mod.rs` and
+`tools/release/start_libraries.py` check each first use of a finished program, 32-bit and 64-bit.
+That copying accepts only a library built up as it knows them, so that one spelling is sure: with a
+Windows SDK it doesn't know, the build stops and says which library, what it expected and found and
+the SDK's version. That is this check, not a mistake in your setup: please report the message.
+`tests/start.rs` has the list of the few and fails when a dependency adds one, or when the Windows it
+runs on passes a function on to a library outside it. A library loaded by a full path of its own, as a graphics driver or another program's part in
+ours is, comes from where that path says. The window draws with Windows' own OpenGL
+(`NativeOptions::wgl_only`), loaded before the window is made; if it can't be, the message about
+graphics comes instead. A Windows 7 without update KB2533623 can't limit names to its folder: a copy
+without administrator rights then only leaves the working folder out and loads ahead the libraries
+known to be asked for by name (`BY_NAME`), and one with them doesn't go on. That is decided right
+after the first step, before the command line, the log or anything else: the app says it in a plain
+message, a helper fails. This is for this program and its helpers, which are runs of it; another
+program started from here looks for its libraries as it always does. `MCL_FIRST_STEP=off` leaves the
+first step out, for comparison, `update` starts as an administrator's copy without the update does,
+and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
+
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
 again for 10 s: a starting copy takes its command once it listens, and an ending one, which
 answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
@@ -701,6 +727,7 @@ The app's own files:
 | `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
+| `win32/first.rs` | part of `win32.rs`'s module, in a file of its own: the first step of every start, where Windows' libraries are taken from, and its tests |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |

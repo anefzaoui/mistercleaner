@@ -310,6 +310,7 @@ kernel32.dll	RtlVirtualUnwind	5.1	docs: sdk-api winnt/nf-winnt-rtlvirtualunwind.
 kernel32.dll	SetConsoleCtrlHandler	5.0	the Console docs (learn.microsoft.com/windows/console/setconsolectrlhandler): Windows 2000 Professional
 kernel32.dll	SetConsoleMode	5.0	the Console docs (learn.microsoft.com/windows/console/setconsolemode): Windows 2000 Professional
 kernel32.dll	SetConsoleTextAttribute	5.0	the Console docs (learn.microsoft.com/windows/console/setconsoletextattribute): Windows 2000 Professional
+kernel32.dll	SetDllDirectoryW	5.1	docs: sdk-api-src/content/winbase/nf-winbase-setdlldirectoryw.md (Windows Vista, Windows XP with SP1 [desktop apps only])
 kernel32.dll	SetEndOfFile	5.1	docs: sdk-api-src/content/fileapi/nf-fileapi-setendoffile.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	SetEnvironmentVariableW	5.1	docs: sdk-api-src/content/processenv/nf-processenv-setenvironmentvariablea.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	SetErrorMode	5.1	docs: sdk-api-src/content/errhandlingapi/nf-errhandlingapi-seterrormode.md (Windows XP [desktop apps | UWP apps])
@@ -344,6 +345,7 @@ kernel32.dll	UnhandledExceptionFilter	5.1	docs: sdk-api-src/content/errhandlinga
 kernel32.dll	UnmapViewOfFile	5.1	docs: sdk-api-src/content/memoryapi/nf-memoryapi-unmapviewoffile.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	UpdateProcThreadAttribute	6.0	docs: sdk-api-src/content/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute.md (Windows Vista [desktop apps only])
 kernel32.dll	VirtualProtect	5.1	docs: sdk-api-src/content/memoryapi/nf-memoryapi-virtualprotect.md (Windows XP [desktop apps | UWP apps])
+kernel32.dll	VirtualQuery	5.1	docs: sdk-api-src/content/memoryapi/nf-memoryapi-virtualquery.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	WaitForMultipleObjects	5.1	docs: sdk-api-src/content/synchapi/nf-synchapi-waitformultipleobjects.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	WaitForSingleObject	5.1	docs: sdk-api-src/content/synchapi/nf-synchapi-waitforsingleobject.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	WaitForSingleObjectEx	5.1	docs: sdk-api-src/content/synchapi/nf-synchapi-waitforsingleobjectex.md (Windows XP [desktop apps | UWP apps])

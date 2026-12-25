@@ -160,13 +160,17 @@ fn role(args: &[String]) -> Role {
 
 /// The desktop program (`main.rs`).
 pub fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let role = role(&args);
+    // Before anything else, whatever this start is.
     #[cfg(windows)]
-    if matches!(role, Role::CrashMonitor | Role::RestorePoint) {
-        win32::own::system_dlls_only();
+    win32::first::step();
+    #[cfg(windows)]
+    let may_start = win32::first::may_start();
+    let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if let Err(no) = may_start {
+        return refused(&no, role(&args));
     }
-    match role {
+    match role(&args) {
         Role::Measure => {
             #[cfg(windows)]
             text::measure(
@@ -215,6 +219,19 @@ pub fn main() -> std::process::ExitCode {
             code
         }
     }
+}
+
+/// A start that doesn't go on (win32/first.rs): the app says why in a plain message, a helper only
+/// fails. Nothing was opened or written yet, so there is no log to name either.
+#[cfg(windows)]
+fn refused(no: &nowindow::NoWindow, role: Role) -> std::process::ExitCode {
+    eprintln!("Error: {}", no.why);
+    if role == Role::App
+        && let Some(message) = show_message(nowindow::TITLE, &nowindow::words(no.cause, None))
+    {
+        message.wait();
+    }
+    std::process::ExitCode::FAILURE
 }
 
 /// Debug builds only: `MCL_ZOOM=1.5` (or 2...) draws the whole window that much larger, as a
@@ -326,8 +343,14 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         viewport,
         // Flat colours stay flat: dithering would change single pixels of every fill.
         dithering: false,
+        // Windows' own OpenGL, which it has loaded by now (win32/first.rs).
+        wgl_only: true,
         ..Default::default()
     };
+    #[cfg(windows)]
+    let ready = win32::first::before_the_window();
+    #[cfg(not(windows))]
+    let ready = Ok(());
     let (for_window, running) = (inbox.clone(), &instance);
     let make = move |up: nowindow::Up| {
         let create: eframe::AppCreator<'_> = Box::new(move |cc| {
@@ -351,11 +374,13 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             app.keep_in(prefs);
             let shell = instance::Shell::new(app, inbox);
             up.made();
+            #[cfg(windows)]
+            win32::first::log_the_window_s();
             Ok(Box::new(shell))
         });
         eframe::run_native("Mister Cleaner", options, create)
     };
-    let result = nowindow::open(make);
+    let result = ready.and_then(|()| nowindow::open(make));
     if let Err(no) = &result {
         tracing::error!("the window ended with an error: {}", no.why);
         eprintln!("Error: {}", no.why);

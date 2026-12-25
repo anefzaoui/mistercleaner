@@ -2471,8 +2471,7 @@ fn remove_restore_point(number: u32) -> u32 {
     }
 }
 
-/// A function of srclient.dll, loaded at run time from the system's own folder (by its full path,
-/// never searched for).
+/// A function of srclient.dll, loaded at run time from the system's own folder.
 fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
     system_function("srclient.dll", name)
 }
@@ -2483,22 +2482,8 @@ fn system_function(
     library: &str,
     name: &std::ffi::CStr,
 ) -> Option<unsafe extern "system" fn() -> isize> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-    let mut buf = [0u16; 260];
-    // SAFETY: `buf` holds its length in characters.
-    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 || n >= buf.len() {
-        return None;
-    }
-    let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
-    path.push(library);
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
-    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
-    if module.is_null() {
-        return None;
-    }
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    let module = super::first::windows_own(library)?;
     // SAFETY: the module just loaded; the name is NUL-terminated.
     unsafe { GetProcAddress(module, name.as_ptr().cast()) }
 }
