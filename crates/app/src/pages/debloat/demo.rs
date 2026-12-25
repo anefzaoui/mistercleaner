@@ -148,6 +148,7 @@ fn made<T>(f: impl FnOnce(&mut Made) -> T) -> T {
             },
             state,
             today: match state {
+                PastState::Returned if step() == "again" => Today::Gone(Some(back)),
                 PastState::Removed => Today::Gone(Some(back)),
                 _ => Today::There,
             },

@@ -629,6 +629,7 @@ fn what_the_journal_has_as_there_is_said_to_be_gone_when_it_is() {
             e.sentence()
                 .contains("Windows doesn't say that it still has its files")
         );
+        assert!(e.store_page().is_some());
         // The page's own list is newer: it has it.
         let (e, _) = row(state, gone(Some(Back::Here)), true);
         assert!(!e.can_return() && !e.sentence().contains("is gone"));
