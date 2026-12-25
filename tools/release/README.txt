@@ -66,6 +66,8 @@ KNOWN LIMITS
 * Before Windows 10 version 1607 (so on 7, 8, 8.1 and the first versions of 10), a copy started as
   administrator from an ordinary folder makes no crash reports. A bar in the window says so. Start it
   normally instead.
+* On Windows 7 without Microsoft's update KB2533623 (or the later KB3063858) it doesn't open as
+  administrator: a message says so. Start it normally, or install the update first.
 * Of the screen readers, only Narrator was tried, and only in part. If you use one, we would like to
   hear how it goes.
 {known}
