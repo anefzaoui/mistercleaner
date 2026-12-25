@@ -74,6 +74,9 @@ try {
     # Starts on Windows 7: no import that system lacks.
     & python -I tools\ci\win7_imports.py check "$built\mistercleaner.exe"
     Assert-Done "the Windows 7 import check of $a"
+    # Starts where nothing else is installed: from the start it needs only Windows' own libraries.
+    & python -I tools\release\start_libraries.py "$built\mistercleaner.exe"
+    Assert-Done "the check of the libraries $a needs from the start"
     & python -I tools\release\third_party.py --target $target --out "$Out\build\lists-$a"
     Assert-Done "the licence texts of $a"
     # Builds take long: somebody may have changed the checkout meanwhile.

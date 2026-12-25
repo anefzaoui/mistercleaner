@@ -1,5 +1,6 @@
 //! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
+//! `false`: nothing in the app starts any of them for people. (Uninstall's start is there, open in a
+//! test machine only. Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
@@ -11,10 +12,17 @@
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
 
+/// Not an act, but how far [`CLEAN`] may go: whether files that belong together (a browser's database
+/// with its `-wal`, `-shm` and `-journal`, a LevelDB folder) are proven to go whole and to come back
+/// whole: when one of them is in use, after a crash, and at an undo. While it is `false` every plan
+/// leaves such a set whole (`cleaning/plan.rs`). Set it in the change that has the proof.
+pub const SETS_PROVEN: bool = false;
+
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
 
-/// Tools > Startup: Enable, Disable and Delete.
+/// Tools > Startup: Enable and Disable. `own_changes/door.rs` asks it each time; a build for tests
+/// also does them in a test machine. (Delete isn't there yet, and stays off.)
 pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
@@ -29,14 +37,14 @@ pub const DELETE_FOR_GOOD: bool = false;
 
 #[cfg(all(test, windows))]
 mod tests {
-    use egui::{Context, RawInput, Rect, Sense, pos2, vec2};
+    use egui::{Context, Pos2, RawInput, Rect, Sense, pos2, vec2};
 
     use super::*;
     use crate::nav::target;
     use crate::pages::{PageState, show};
 
-    /// Whether something takes a click where the page `id` draws `label` in its lower part.
-    fn takes_a_click(id: &str, label: &str) -> bool {
+    /// Whether something takes a click where the page `id` draws `label`, right of and below `from`.
+    fn takes_a_click(id: &str, label: &str, from: Pos2) -> bool {
         let (section, page) = target(id).unwrap();
         let page = page.map_or(0, |p| {
             section.pages().iter().position(|x| x.id == p).unwrap()
@@ -47,7 +55,7 @@ mod tests {
         let mut at = Vec::new();
         for _ in 0..2 {
             let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1008.0, 751.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
                 ..Default::default()
             };
             crate::text::take_drawn();
@@ -68,10 +76,10 @@ mod tests {
                 _ => None,
             }));
         }
-        // The list of a section's pages may have the same word, above.
-        at.retain(|p| p.y > 600.0);
+        // The list of a section's pages may have the same word, elsewhere.
+        at.retain(|p| p.x > from.x && p.y > from.y);
         let [at] = at[..] else {
-            panic!("{id}: one {label:?} below the page: {at:?}");
+            panic!("{id}: one {label:?} from {from:?} on: {at:?}");
         };
         ctx.viewport(|v| {
             v.prev_pass
@@ -83,18 +91,20 @@ mod tests {
     }
 
     /// The real pages: the button for an act that isn't there yet takes no click. (Startup's own
-    /// test, `the_buttons_do_nothing`, clicks on its three.)
+    /// test is `a_closed_page_says_why_and_does_nothing`.)
     #[test]
     fn the_button_of_an_act_that_isnt_there_takes_no_click() {
-        for (id, label, there) in [
-            ("custom", "Run Cleaner", CLEAN),
-            ("registry", "Fix selected Issues...", FIX_REGISTRY),
-            ("tools/uninstall", "Uninstall", UNINSTALL),
-            ("tools/wiper", "Wipe", DELETE_FOR_GOOD),
+        let below = pos2(0.0, 600.0);
+        let beside = pos2(860.0, 60.0);
+        for (id, label, from, there) in [
+            ("custom", "Run Cleaner", below, CLEAN),
+            ("registry", "Fix selected Issues...", below, FIX_REGISTRY),
+            ("tools/uninstall", "Uninstall", beside, UNINSTALL),
+            ("tools/wiper", "Wipe", below, DELETE_FOR_GOOD),
         ] {
-            assert!(there || !takes_a_click(id, label), "{id}: {label:?}");
+            assert!(there || !takes_a_click(id, label, from), "{id}: {label:?}");
         }
         // The test does see a button that is on.
-        assert!(takes_a_click("custom", "Analyze"));
+        assert!(takes_a_click("custom", "Analyze", below));
     }
 }

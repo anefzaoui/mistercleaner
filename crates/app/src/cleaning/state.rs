@@ -10,6 +10,7 @@ use super::account::Account;
 use super::catalog::{self, Row};
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 use super::ticks::Ticks;
+use crate::appicons::Known;
 
 /// What a tab is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +44,8 @@ pub struct Custom {
     apps_on: Vec<bool>,
     /// What the person ticked otherwise than it starts, in this run and before.
     ticks: Ticks,
-    /// The Windows tab's boxes aren't set as saved yet.
-    saved_waits: bool,
+    /// The Windows tab's boxes aren't set yet ([`Custom::settle`]).
+    boxes_wait: bool,
     detecting: Option<Detecting>,
     /// The last search for the installed applications failed (the log says why); the tab or
     /// Analyze starts it again.
@@ -68,14 +69,13 @@ impl Custom {
             .as_ref()
             .map_or_else(super::account::current_is_own, |a| a.own);
         let windows = catalog::windows_rows(own);
-        let ticks = Ticks::default();
         Custom {
-            windows_on: ticks.starts(&windows, &|row| catalog::mark(row, defs())),
+            windows_on: vec![false; windows.len()],
             windows,
             apps: None,
             apps_on: Vec::new(),
-            ticks,
-            saved_waits: false,
+            ticks: Ticks::default(),
+            boxes_wait: true,
             detecting: None,
             apps_failed: false,
             run: Run::Idle,
@@ -90,12 +90,21 @@ impl Custom {
             .clone()
     }
 
-    /// Start with the ticks saved in an earlier run. The page sets the boxes when it is first shown
-    /// ([`Custom::tick`]): what a tick was given to is told from the definitions, and reading them
-    /// would hold up every start.
+    /// Start with the ticks saved in an earlier run.
     pub fn use_saved(&mut self, saved: mcl_settings::Object) {
         self.ticks = Ticks::saved(saved);
-        self.saved_waits = true;
+        self.boxes_wait = true;
+    }
+
+    /// Sets the Windows tab's boxes, once, when the page is first shown ([`Custom::tick`]) and not
+    /// before: what is built, and what a tick was given to, are told from the definitions, and
+    /// reading them would hold up every start.
+    fn settle(&mut self) {
+        if std::mem::take(&mut self.boxes_wait) {
+            let defs = self.defs;
+            let mark = |row: &Row| catalog::mark(row, defs());
+            self.windows_on = self.ticks.starts(&self.windows, &mark);
+        }
     }
 
     /// The ticks to save, once after each change of one.
@@ -112,20 +121,39 @@ impl Custom {
         }
     }
 
-    /// Ticks or unticks rows `ids` of `tab`, for the next runs too (group rows have no tick and
-    /// are left alone).
+    /// Ticks or unticks rows `ids` of `tab`, for the next runs too (a heading has no tick, and what
+    /// isn't built yet takes none: they are left alone).
     pub fn set(&mut self, tab: Tab, ids: &[usize], on: bool) {
+        self.settle();
         let defs = self.defs;
         let (rows, ticks) = match tab {
             Tab::Windows => (&self.windows[..], &mut self.windows_on),
             Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &mut self.apps_on),
         };
         for &i in ids {
-            if let (Some(row @ Row::Item { .. }), Some(t)) = (rows.get(i), ticks.get_mut(i)) {
+            if let (Some(row), Some(t)) = (rows.get(i).filter(|r| r.built()), ticks.get_mut(i)) {
                 *t = on;
                 self.ticks.set(row, on, &|row| catalog::mark(row, defs()));
             }
         }
+    }
+
+    /// The Applications tab's rows are there, and their ticks with them.
+    pub fn apps_found(&self) -> bool {
+        self.apps.is_some()
+    }
+
+    /// The installed applications are these, all as they start: nothing of this PC is looked at.
+    #[cfg(test)]
+    pub fn found(&mut self, rows: Vec<Row>) {
+        self.apps_on = vec![false; rows.len()];
+        self.apps = Some(rows);
+    }
+
+    /// The search for the installed applications failed.
+    #[cfg(test)]
+    pub fn not_found(&mut self) {
+        (self.apps, self.detecting, self.apps_failed) = (None, None, true);
     }
 
     /// Whether the installed applications are being looked for.
@@ -180,6 +208,29 @@ impl Custom {
         ));
     }
 
+    /// The icon of the row a result names "System - Temporary Files": its own, else its group's.
+    pub fn icon(&self, label: &str) -> Option<&Known> {
+        let apps = self.apps.as_deref().unwrap_or(&[]);
+        let mut of_group = None;
+        for row in self.windows.iter().chain(apps) {
+            match row {
+                Row::Group { icon, .. } => of_group = icon.as_ref(),
+                Row::Item {
+                    group,
+                    label: item,
+                    icon,
+                    ..
+                } => {
+                    let rest = label.strip_prefix(group.as_str());
+                    if rest.and_then(|r| r.strip_prefix(" - ")) == Some(item.as_str()) {
+                        return icon.as_ref().or(of_group);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// The ticked rows of both tabs, Windows first.
     pub fn selected(&self) -> Vec<Selected> {
         let tabs = [
@@ -203,11 +254,7 @@ impl Custom {
     /// Takes what the background work has finished. Returns whether some is still running (the
     /// window then draws again soon, for the progress).
     pub fn tick(&mut self, wake: &Wake) -> bool {
-        if std::mem::take(&mut self.saved_waits) {
-            let defs = self.defs;
-            let mark = |row: &Row| catalog::mark(row, defs());
-            self.windows_on = self.ticks.starts(&self.windows, &mark);
-        }
+        self.settle();
         let detected = self.detecting.as_ref().map(Detecting::poll);
         match detected {
             None | Some(Polled::Pending) => {}
@@ -254,7 +301,7 @@ impl Custom {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cleaning::account::{memory_registry, test_env};
     use std::path::Path;
@@ -275,7 +322,9 @@ mod tests {
         })
     }
 
-    fn custom(root: &Path) -> Custom {
+    /// The list on a made-up account below `root`; "Delta Logs" is ticked where `Program Files\Delta`
+    /// is.
+    pub(crate) fn custom(root: &Path) -> Custom {
         let root = mcl_cleaners::real_path(root).unwrap();
         let account = Account {
             env: test_env(&root),
@@ -325,7 +374,7 @@ mod tests {
         let labels: Vec<&str> = report.findings.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(labels[0], "Microsoft Edge - Internet Cache");
         assert_eq!(*labels.last().unwrap(), "Utilities - Delta Logs");
-        assert_eq!(labels.len(), 4 + 1);
+        assert_eq!(labels.len(), 3 + 1);
         let delta = report.findings.last().unwrap();
         assert_eq!((delta.files, delta.bytes), (1, 10));
         // Epsilon isn't installed: not listed.
@@ -469,6 +518,7 @@ mod tests {
     fn ticks_are_set_on_items_only() {
         let tmp = tempfile::tempdir().unwrap();
         let mut c = custom(tmp.path());
+        c.tick(&wake());
         let before = c.rows(Tab::Windows).1.to_vec();
         // Row 0 is a group: nothing to tick.
         c.set(Tab::Windows, &[0], !before[0]);
@@ -478,12 +528,12 @@ mod tests {
         // Past the end, or on a tab with no rows yet: nothing.
         c.set(Tab::Windows, &[10_000], true);
         c.set(Tab::Applications, &[0], true);
-        assert_eq!(c.selected().len(), 3);
+        assert_eq!(c.selected().len(), 2);
         // Several at once, on or off.
-        c.set(Tab::Windows, &[1, 2], true);
-        assert!(c.rows(Tab::Windows).1[1] && c.rows(Tab::Windows).1[2]);
-        c.set(Tab::Windows, &[1, 2], false);
-        assert!(!c.rows(Tab::Windows).1[1] && !c.rows(Tab::Windows).1[2]);
+        c.set(Tab::Windows, &[1, 6], true);
+        assert!(c.rows(Tab::Windows).1[1] && c.rows(Tab::Windows).1[6]);
+        c.set(Tab::Windows, &[1, 6], false);
+        assert!(!c.rows(Tab::Windows).1[1] && !c.rows(Tab::Windows).1[6]);
     }
 
     #[test]

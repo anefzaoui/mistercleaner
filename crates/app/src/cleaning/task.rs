@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+use mcl_cleaners::reach::Reach;
 use mcl_cleaners::{Item, Limits, NotProtected, Options, Progress, Stopped, Target};
 
 use super::account::Account;
@@ -161,10 +162,15 @@ pub struct Finding {
     /// too deep, and paths it couldn't use (an unknown variable). The person's own exclusions
     /// aren't counted: leaving those out is what they asked for.
     pub skipped: u64,
-    /// The row needs Mister Cleaner's own code, which isn't written yet: nothing was looked at.
+    /// Nothing of the row's job is done in this version ([`mcl_cleaners::page::built`]).
     pub not_yet: bool,
+    /// The databases among its files stay for now, so not all it names goes.
+    pub databases_stay: bool,
     /// Analyze stopped before it was through with this row: there may be more.
     pub cut_short: bool,
+    /// The row above whose numbers hold this one's too, as it cleans the same things: they are
+    /// counted once, there.
+    pub counted_in: Option<String>,
 }
 
 /// Analyze's results, one finding per selected row, in their order.
@@ -275,16 +281,9 @@ impl Analyzing {
     }
 }
 
-/// Analyze on this thread: each definition once (for the first row that names it), then each
-/// row's sums.
-fn run(
-    selected: &[Selected],
-    defs: &[Item],
-    account: &Account,
-    progress: Arc<Progress>,
-    owners_out: &OnceLock<Vec<usize>>,
-) -> Result<Report, NotProtected> {
-    let started = Instant::now();
+/// The definitions of the ticked rows in the order Analyze takes them, each once, and for each the
+/// row it counts for: the first that names it.
+pub fn definitions<'a>(selected: &[Selected], defs: &'a [Item]) -> (Vec<&'a Item>, Vec<usize>) {
     let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut items: Vec<&Item> = Vec::new();
     let mut owners: Vec<usize> = Vec::new();
@@ -299,6 +298,20 @@ fn run(
             }
         }
     }
+    (items, owners)
+}
+
+/// Analyze on this thread: each definition once (for the first row that names it), then each
+/// row's sums.
+fn run(
+    selected: &[Selected],
+    defs: &[Item],
+    account: &Account,
+    progress: Arc<Progress>,
+    owners_out: &OnceLock<Vec<usize>>,
+) -> Result<Report, NotProtected> {
+    let started = Instant::now();
+    let (items, owners) = definitions(selected, defs);
     let _ = owners_out.set(owners.clone());
     let options = Options {
         limits: Limits::default(),
@@ -312,14 +325,32 @@ fn run(
         account.protected.as_ref().map_err(Clone::clone)?,
         &options,
     )?;
+    let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut findings: Vec<Finding> = selected
         .iter()
-        .map(|s| Finding {
-            label: s.label.clone(),
-            not_yet: s.defs.is_empty(),
-            ..Finding::default()
+        .map(|s| {
+            let named = s
+                .defs
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()).copied());
+            let reach = mcl_cleaners::page::built(named, None, crate::abilities::SETS_PROVEN);
+            Finding {
+                label: s.label.clone(),
+                not_yet: !reach.can_be_ticked(),
+                databases_stay: reach == Reach::DatabasesStay,
+                ..Finding::default()
+            }
         })
         .collect();
+    // A row whose definitions all count for rows above it says where; its zeros would read as
+    // "nothing to clean".
+    for (row, s) in selected.iter().enumerate() {
+        if !owners.contains(&row) {
+            findings[row].counted_in = (items.iter().zip(&owners))
+                .find(|(item, _)| s.defs.contains(&item.id))
+                .map(|(_, owner)| selected[*owner].label.clone());
+        }
+    }
     for (report, row) in analysis.items.iter().zip(&owners) {
         let f = &mut findings[*row];
         f.files += report.files;
@@ -519,11 +550,41 @@ mod tests {
         assert_eq!((f[0].files, f[0].bytes, f[0].registry), (2, 120, 0));
         assert_eq!((f[1].files, f[1].bytes, f[1].registry), (2, 7, 1));
         assert_eq!((f[2].files, f[2].bytes), (0, 0));
+        // It says which row has its numbers; no other row does.
+        let counted: Vec<_> = f.iter().map(|f| f.counted_in.as_deref()).collect();
+        assert_eq!(counted, [None, None, Some("Utilities - Alpha Logs"), None]);
         assert!(f[3].not_yet && !f[0].not_yet);
         assert_eq!((report.files(), report.bytes()), (4, 127));
         // Nothing changed on the disk.
         assert!(root.join(local).join(r"Alpha\a.log").exists());
         assert!(root.join(roaming).join(r"Beta\sub\y.tmp").exists());
+    }
+
+    /// An edit inside a database is no file and no registry entry: the row says that it isn't built,
+    /// or which part of it isn't. Its zeros would read as "nothing to clean".
+    #[test]
+    fn what_is_inside_a_database_is_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let row = |id: &str| Selected {
+            label: id.into(),
+            defs: vec![format!("bleachbit/{id}")],
+        };
+        let selected = vec![
+            row("google_chrome/form_history"),
+            row("firefox/vacuum"),
+            row("firefox/cookies"),
+            row("firefox/session"),
+        ];
+        let a = Analyzing::start(
+            selected,
+            Box::new(|| &mcl_cleaners::definitions().items[..]),
+            account(tmp.path(), ""),
+            || {},
+        );
+        let report = wait(|| ready(a.poll())).unwrap();
+        let told: Vec<_> = report.findings.iter().map(|f| f.not_yet).collect();
+        let wanted = [true, true, true, false];
+        assert_eq!(told, wanted);
     }
 
     /// Asked for by its id (a saved setting's, an older version's), an item that isn't offered

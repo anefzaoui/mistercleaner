@@ -5,7 +5,12 @@
 //! clipboard, the DNS cache, edits inside a browser's database, and the others. Those are built
 //! with the change engine, never guessed from a definition that does something else.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use crate::Item;
 use crate::kinds::{self, ItemKind, Sorted};
+use crate::reach::{self, Reach};
 
 /// A tab of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,12 +159,45 @@ pub fn sorted(p: &PageItem) -> Sorted {
 /// The page's items whose job Mister Cleaner's own code does, by id, each with a word for what that
 /// code deletes. None does yet. **An item is added here in the same change that makes it do
 /// something, and its word changes whenever it deletes more**: a saved tick counts only for what
-/// it was given to ([`crate::mark`]), so one set while the item did nothing doesn't count then.
+/// it was given to ([`crate::mark`]), so one set while the item did nothing counts then only when
+/// the item is a safe one.
 pub const OWN_CODE: &[(&str, &str)] = &[];
 
 /// The word of [`OWN_CODE`] for the item `id`; none while no code of ours does its job.
 pub fn own_code(id: &str) -> Option<&'static str> {
     OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
+}
+
+/// How much of an item's job Mister Cleaner can do today, and so whether it can be ticked: what its
+/// `definitions` reach ([`reach::of`]), and what code of ours does (`own_code`, its word in
+/// [`OWN_CODE`]). **The one place that says so.** It goes by the rules, so an item can be ticked by
+/// itself once a definition that can be carried out does its job. `sets_proven`: whether files that
+/// belong together may go (`abilities::SETS_PROVEN` in the app).
+pub fn built<'a>(
+    definitions: impl IntoIterator<Item = &'a Item>,
+    own_code: Option<&str>,
+    sets_proven: bool,
+) -> Reach {
+    let definitions: Vec<&Item> = definitions.into_iter().collect();
+    match reach::of(&definitions, sets_proven) {
+        reach if reach.can_be_ticked() => reach,
+        _ if own_code.is_some() => Reach::Whole,
+        // Databases may go by then, so they aren't why: the code for an edit inside one is missing.
+        _ if sets_proven => Reach::NotBuilt,
+        reach => reach,
+    }
+}
+
+/// [`built`] for definitions named by their ids. The vendored ones are read when this is first asked.
+pub fn built_by<T: AsRef<str>>(ids: &[T], own_code: Option<&str>, sets_proven: bool) -> Reach {
+    static BY_ID: OnceLock<HashMap<&'static str, &'static Item>> = OnceLock::new();
+    let by_id = BY_ID.get_or_init(|| {
+        let all = crate::definitions();
+        let items = all.items.iter().chain(&all.not_offered);
+        items.map(|d| (d.id.as_str(), d)).collect()
+    });
+    let named = ids.iter().filter_map(|id| by_id.get(id.as_ref()).copied());
+    built(named, own_code, sets_proven)
 }
 
 /// A Winapp2 entry that does the same job as one of the page's items, without being one of its
@@ -185,8 +223,8 @@ pub const REPEATS: &[Repeat] = &[Repeat {
     why: "it deletes the files in the system drive's Recycle Bin; the item empties every drive's",
 }];
 
-/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item has a
-/// definition, or code of ours (`own_code`, [`own_code`] in the app).
+/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item does something
+/// ([`built`]; `own_code`: [`own_code`] in the app).
 pub fn repeated(
     page: &[PageItem],
     own_code: fn(&str) -> Option<&'static str>,
@@ -194,8 +232,9 @@ pub fn repeated(
     REPEATS
         .iter()
         .filter(move |r| {
-            page.iter()
-                .any(|p| p.id == r.item && (!p.definitions.is_empty() || own_code(p.id).is_some()))
+            page.iter().any(|p| {
+                p.id == r.item && built_by(p.definitions, own_code(p.id), false).can_be_ticked()
+            })
         })
         .map(|r| r.entry)
 }

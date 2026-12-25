@@ -35,11 +35,20 @@ pub fn plain(s: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Whether every character of `s` can be seen as what it is: then a box that shows it hides nothing
+/// of it. The only blank is the ordinary one, and no more than three of them in a row.
+pub fn shows(s: &str) -> bool {
+    let odd = |c: char| c != ' ' && (c.is_control() || c.is_whitespace() || unseen(c));
+    !s.chars().any(odd) && !s.contains("    ")
+}
+
 /// Characters with no shape of their own: zero-width ones, the marks that change the text's
-/// direction, the byte-order mark, the tags and the variation selectors.
+/// direction, the byte-order mark, the tags and the variation selectors; and letters that are drawn
+/// as a blank (Hangul's fillers, the empty Braille pattern).
 fn unseen(c: char) -> bool {
     matches!(c,
-        '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        '\u{AD}' | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{2800}'
+        | '\u{3164}' | '\u{FFA0}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
         | '\u{2060}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
         | '\u{E0000}'..='\u{E0FFF}')
 }
@@ -55,6 +64,22 @@ mod tests {
         assert_eq!(plain("evil\u{202E}exe.txt\u{200B}"), "evilexe.txt");
         assert_eq!(plain("Éditeur مثال 例"), "Éditeur مثال 例");
         assert_eq!(plain("\u{1}\u{2}"), "");
+    }
+
+    /// Blanks that aren't the ordinary one, letters that look like one, and what turns the text.
+    #[test]
+    fn only_what_is_seen_as_it_is_shows() {
+        assert!(shows(r#""C:\Program Files\例 é مثال\un.exe" /a   b"#));
+        for odd in [
+            '\u{A0}', '\u{2003}', '\u{202F}', '\u{3000}', '\u{2028}', '\t', '\n', '\u{7f}',
+            '\u{85}', '\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}', '\u{34F}',
+            '\u{200B}', '\u{200E}', '\u{200F}', '\u{61C}', '\u{202A}', '\u{202B}', '\u{202D}',
+            '\u{202E}', '\u{2066}', '\u{2067}', '\u{2069}',
+        ] {
+            assert!(!shows(&format!("a{odd}b")), "{odd:?}");
+        }
+        assert!(!shows("a    b"));
+        assert_eq!(plain("a\u{3164}\u{2800}b"), "ab");
     }
 
     #[test]

@@ -72,7 +72,8 @@ def program(machine=0x8664, version=VERSION, rest=b"", commit=COMMIT) -> bytes:
 
 
 def abilities(on=()) -> str:
-    return "".join(f"/// An act.\npub const {a}: bool = {str(a in on).lower()};\n" for a in pack.NOT_YET)
+    names = [*pack.NOT_YET, *pack.HOW_FAR]
+    return "".join(f"/// An act.\npub const {a}: bool = {str(a in on).lower()};\n" for a in names)
 
 
 def works(readme: str, page: str) -> str:
@@ -155,6 +156,14 @@ class Packing(unittest.TestCase):
                 self.stops(name)
         self.pack()
 
+    def test_the_symbols_beside_the_program_stay_there(self):
+        """They hold the linker's command line, with the folders of the computer that built it."""
+        for folder in (self.exe.parent, self.lists, self.root):
+            (folder / "mistercleaner.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0")
+        with zipfile.ZipFile(self.pack()) as z:
+            self.assertFalse([n for n in z.namelist() if n.lower().endswith(".pdb")])
+            self.assertFalse([n for n in z.namelist() if pack.SYMBOLS in z.read(n)])
+
     def test_symbols_under_another_name_stop_it(self):
         (self.root / "LICENSE").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0")
         self.stops("LICENSE.txt", "symbols")
@@ -220,6 +229,9 @@ class Packing(unittest.TestCase):
             text = file.read_text("utf-8")
             for path in re.findall(r'include_(?:str|bytes)!\(\s*(?:concat!\(\s*)?"([^"]+)"', text):
                 full = (file.parent / path).resolve().relative_to(pack.ROOT).as_posix() + "/"
+                # A test that reads the app's own source, or its list of crates.
+                if path.endswith((".rs", "/Cargo.lock")):
+                    continue
                 places.add(full)
         self.assertGreater(len(places), 5)
         for place in places:
@@ -287,6 +299,15 @@ class Packing(unittest.TestCase):
         self.stops("FORMAT_A_DRIVE")
         source.write_text(abilities().replace("pub const CLEAN:", "pub const CLEANS:"))
         self.stops("CLEAN")
+
+    def test_how_far_an_act_may_go_is_no_act(self):
+        source = self.root / pack.ABILITIES
+        for value in ("false", "true"):
+            source.write_text(re.sub(r"(SETS_PROVEN: bool =) \w+", rf"\1 {value}", abilities()))
+            self.pack().unlink()
+        # A read-me that says the app cleans is still wrong: that takes the act itself.
+        source.write_text(abilities().replace("SETS_PROVEN", "SETS"))
+        self.stops("SETS_PROVEN")
 
     def test_the_real_read_me_and_the_real_app_agree_on_what_it_does(self):
         readme = (pack.ROOT / "tools/release/README.txt").read_text("utf-8")
