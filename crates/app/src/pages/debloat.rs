@@ -21,7 +21,7 @@ use crate::text::{self, UI};
 use crate::theme;
 use crate::widgets as w;
 
-mod demo;
+pub(crate) mod demo;
 mod read;
 
 use read::{Facts, Now};
