@@ -104,8 +104,8 @@ pub const CRASH_MONITOR: &str = mcl_crash::MONITOR_ARG;
 /// The developer's switch that writes the icons of a fixed list of sources (appicons.rs `dump`).
 const DUMP_ICONS: &str = "--dump-icons";
 
-/// The switch that runs the program as the change engine's restore point helper (any build, never
-/// a window; win32/changes.rs).
+/// The switch that runs the program as the change engine's restore point helper (never a window;
+/// win32/changes.rs), where [`restore_points`] says so.
 const RESTORE_POINT: &str = "--restore-point";
 
 /// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
@@ -153,11 +153,12 @@ const fn restore_points() -> bool {
 }
 
 /// [`role`], in a Mister Cleaner whose restore point helper answers or not.
-fn role_with(args: &[String], _restore_points: bool) -> Role {
+fn role_with(args: &[String], restore_points: bool) -> Role {
     match args.get(1).map(String::as_str) {
         Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
         Some(CRASH_MONITOR) => Role::CrashMonitor,
-        Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
+        Some(RESTORE_POINT) if cfg!(windows) && restore_points => Role::RestorePoint,
+        Some(RESTORE_POINT) if cfg!(windows) => Role::Closed,
         Some(DUMP_ICONS)
             if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
         {
