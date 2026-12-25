@@ -23,7 +23,9 @@ use std::time::Duration;
 use egui::{Color32, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use image::{ImageBuffer, Rgba, imageops};
 
-use crate::icons;
+use crate::{icons, theme};
+
+mod plate;
 
 /// An icon's pixels: `w` x `h`, RGBA with straight (not premultiplied) alpha, rows top first.
 #[derive(Clone, Debug, PartialEq)]
@@ -831,12 +833,6 @@ pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
-/// A packaged app's logo file for `px` pixels, from its install folder.
-pub fn package_logo(root: &Root, px: u32) -> Option<PathBuf> {
-    let xml = root.manifest(&root.dir().join("AppxManifest.xml"))?;
-    package_asset(root, &manifest_logo(&xml)?, px)
-}
-
 /// A browser extension's folder (`<profile>\\Extensions\\<id>`) to read its icon from: its
 /// id a plain name, its profile local and reached through no link a user's program made
 /// ([`Root::new`]), and the extension's own folder, links resolved, still under that profile (a
@@ -979,8 +975,9 @@ pub fn fit(p: Pixels, px: u32) -> Pixels {
 
 /// One source's icon at `px` x `px` physical pixels, read from the system; None when it has
 /// none. Slow (files, the shell, SetupAPI): only on the loader's thread or in a test. Bundled
-/// icons aren't read here: [`draw`] draws them as `icons::draw` does.
-pub fn load(source: &Source, px: u32) -> Option<Pixels> {
+/// icons aren't read here: [`draw`] draws them as `icons::draw` does. `dark`: for the dark look
+/// (only a packaged app's logo differs by it).
+pub fn load(source: &Source, px: u32, dark: bool) -> Option<Pixels> {
     let px = px.clamp(1, 256);
     let local = |p: &Path| is_local(p, &Live);
     let p = match source {
@@ -989,7 +986,7 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
         Source::Package(name) if is_package_name(name) => package_folder(name)
             .filter(|f| local(f))
             .and_then(|f| Root::new(&f))
-            .and_then(|r| png_file(&r, &package_logo(&r, px)?)),
+            .and_then(|r| plate::picture(&r, px, dark, accent_colour)),
         Source::Package(_) => None,
         Source::Extension { profile, id } => {
             extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
@@ -1000,6 +997,17 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
     };
     p.filter(|p| p.w > 0 && p.h > 0 && p.rgba.iter().skip(3).step_by(4).any(|&a| a > 0))
         .map(|p| fit(p, px))
+}
+
+/// The user's accent colour.
+#[cfg(windows)]
+fn accent_colour() -> Option<[u8; 3]> {
+    crate::win32::accent_colour()
+}
+
+#[cfg(not(windows))]
+fn accent_colour() -> Option<[u8; 3]> {
+    None
 }
 
 #[cfg(windows)]
@@ -1097,6 +1105,8 @@ fn com() {}
 pub struct Key {
     pub source: Source,
     pub px: u32,
+    /// Read for the dark look.
+    pub dark: bool,
 }
 
 /// Where one icon is.
@@ -1167,7 +1177,7 @@ pub type Spawn = fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>;
 #[derive(Clone)]
 pub struct Loader {
     shared: Arc<Shared>,
-    load: fn(&Source, u32) -> Option<Pixels>,
+    load: fn(&Source, u32, bool) -> Option<Pixels>,
     resolve: fn(&Known) -> Vec<Source>,
     spawn: Spawn,
     /// The most bytes of pixels kept; the least recently used go first.
@@ -1205,7 +1215,7 @@ fn spawn_thread(work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
 
 impl Loader {
     pub fn new(
-        load: fn(&Source, u32) -> Option<Pixels>,
+        load: fn(&Source, u32, bool) -> Option<Pixels>,
         budget: usize,
         max_entries: usize,
     ) -> Self {
@@ -1395,7 +1405,7 @@ impl Loader {
 /// is gone (it holds only a weak reference, so it never keeps the loader alive).
 fn work(
     shared: Weak<Shared>,
-    load: fn(&Source, u32) -> Option<Pixels>,
+    load: fn(&Source, u32, bool) -> Option<Pixels>,
     resolve: fn(&Known) -> Vec<Source>,
     budget: usize,
     max_entries: usize,
@@ -1444,8 +1454,8 @@ fn work(
                 evict(&mut s, budget, max_entries, None);
             }
             Job::Load(key) => {
-                let got =
-                    std::panic::catch_unwind(|| load(&key.source, key.px)).unwrap_or_else(|_| {
+                let got = std::panic::catch_unwind(|| load(&key.source, key.px, key.dark))
+                    .unwrap_or_else(|_| {
                         tracing::error!(
                             "reading an icon panicked ({} at {} px): shown as having none",
                             kind_of(&key.source),
@@ -1532,6 +1542,11 @@ fn place(r: Rect, ppp: f32) -> (Rect, u32) {
 /// (no stand-in flashing first) and the window is drawn again shortly; a source without an icon
 /// passes to the next; our own bundled icon ends every list.
 pub fn draw(ui: &Ui, k: &Known, r: Rect) {
+    draw_in(ui, k, r, theme::is_dark());
+}
+
+/// [`draw`] in the dark look or the light one.
+fn draw_in(ui: &Ui, k: &Known, r: Rect, _dark: bool) {
     let ctx = ui.ctx();
     let (at, px) = place(r, ctx.pixels_per_point());
     let loader = loader(ctx);
@@ -1547,6 +1562,7 @@ pub fn draw(ui: &Ui, k: &Known, r: Rect) {
         let key = Key {
             source: source.clone(),
             px,
+            dark: false,
         };
         match loader.status(&key) {
             Status::Loading => {
@@ -1696,7 +1712,7 @@ pub fn dump(dir: &Path) -> std::io::Result<String> {
                 .iter()
                 .find_map(|s| match s {
                     Source::Bundled(k) => Some((bundled(*k, px), s)),
-                    _ => load(s, px).map(|p| (p, s)),
+                    _ => load(s, px, false).map(|p| (p, s)),
                 })
                 .map_or((None, "nothing".to_string()), |(p, s)| {
                     (Some(p), kind_of(s))

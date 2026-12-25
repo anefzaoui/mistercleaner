@@ -1014,7 +1014,7 @@ mod tests {
             // As the loader does: the first of its sources that gives a picture.
             let found = resolve(&row.icon, &Live)
                 .into_iter()
-                .find(|s| matches!(s, Source::Bundled(_)) || load(s, 16).is_some());
+                .find(|s| matches!(s, Source::Bundled(_)) || load(s, 16, false).is_some());
             let real = matches!(found, Some(Source::Package(_)));
             own += usize::from(real);
             sized += usize::from(matches!(row.size, Size::Bytes(_) | Size::Entry(_)));

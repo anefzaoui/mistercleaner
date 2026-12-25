@@ -1493,7 +1493,7 @@ mod tests {
         use crate::appicons::{self as a, Source};
         a::resolve(k, &a::Live).iter().find_map(|s| match s {
             Source::Bundled(kind) => Some(a::bundled(*kind, 16)),
-            _ => a::load(s, 16),
+            _ => a::load(s, 16, false),
         })
     }
 
