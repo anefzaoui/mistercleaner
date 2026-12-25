@@ -71,7 +71,7 @@ fn vanishes(p: &Pixels, dark: bool) -> bool {
     let look = if dark { &theme::DARK } else { &theme::LIGHT };
     let ground = rgb(look.content_bg);
     let (mut all, mut lost) = (0u64, 0u64);
-    for px in p.rgba.chunks_exact(4) {
+    for px in p.rgba.as_chunks::<4>().0 {
         let (c, a) = ([px[0], px[1], px[2]], u64::from(px[3]));
         if a == 0 {
             continue;
@@ -98,7 +98,7 @@ fn plate(tile: Option<Rgb>, accent: fn() -> Option<Rgb>, dark: bool) -> Rgb {
 
 /// `p` over a square of `colour`.
 fn on_plate(mut p: Pixels, colour: Rgb) -> Pixels {
-    for px in p.rgba.chunks_exact_mut(4) {
+    for px in p.rgba.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         for (c, under) in px.iter_mut().zip(colour) {
             *c = ((u32::from(*c) * a + u32::from(under) * (255 - a) + 127) / 255) as u8;
