@@ -78,13 +78,18 @@ fn monitor(dir: &Path) -> Monitor {
 
 /// A monitor watching the app `app`, another process held as `held`, whose dumps it writes.
 fn monitor_of(dir: &Path, app: u32, held: Option<OwnedHandle>) -> Monitor {
+    monitor_within(dir, app, held, HELLO_HERE)
+}
+
+/// The same, with its own limit for a connection's hello.
+fn monitor_within(dir: &Path, app: u32, held: Option<OwnedHandle>, hello: Duration) -> Monitor {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let key = new_key().unwrap();
     let (told, port) = mpsc::channel();
     let served = {
         let handler = Box::new(Record(heard.clone(), dir.to_path_buf()));
         std::thread::spawn(move || {
-            serve(key, app, held, handler, move |p| {
+            serve_within(key, app, held, handler, hello, move |p| {
                 told.send(p).map_err(io::Error::other)
             })
         })
@@ -466,7 +471,7 @@ fn a_dump_never_answered_is_given_up() {
     let key = new_key().unwrap();
     let stuck = std::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
-        assert!(hello(&mut s, &key).unwrap());
+        assert!(hello(&mut s, &key, HELLO_HERE).unwrap());
         s.write_all(&[WELCOME]).unwrap();
         s.set_read_timeout(None).unwrap();
         let (kind, size) = read_header(&mut s).unwrap();

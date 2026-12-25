@@ -73,6 +73,13 @@ const APP_PROOF: &[u8] = b"Mister Cleaner app";
 /// How long a connection may take to prove itself, and the app to hear the monitor's proof: the
 /// whole hello, however many pieces it comes in.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(3);
+/// The limit that is used: longer in this crate's tests, so that a computer that stops for a few seconds
+/// fails none of them. The tests about the limit ask for [`HELLO_WITHIN`] themselves.
+const HELLO_HERE: Duration = if cfg!(test) {
+    Duration::from_secs(120)
+} else {
+    HELLO_WITHIN
+};
 /// The most connections proving themselves at once. The app makes one at a time; more are
 /// another program's, closed at once rather than given a thread each.
 pub const MAX_PENDING: usize = 4;
@@ -304,13 +311,16 @@ impl Client {
     /// app. Nothing listening yet is the monitor starting (`ConnectionRefused`: the app tries
     /// again). A listener that can't prove itself is `PermissionDenied`, and is told nothing.
     pub fn connect(port: u16, key: &Key) -> io::Result<Client> {
-        let mut stream = TcpStream::connect_timeout(
-            &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-            HELLO_WITHIN,
-        )?;
+        Self::connect_within(port, key, HELLO_HERE)
+    }
+
+    /// The same with its own limit for the connection, and again for the whole hello.
+    fn connect_within(port: u16, key: &Key, within: Duration) -> io::Result<Client> {
+        let mut stream =
+            TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), within)?;
         let _ = stream.set_nodelay(true);
-        stream.set_write_timeout(Some(HELLO_WITHIN))?;
-        let deadline = Instant::now() + HELLO_WITHIN;
+        stream.set_write_timeout(Some(within))?;
+        let deadline = Instant::now() + within;
         let ours = new_key()?;
         let mut hello = [0u8; MAGIC.len() + KEY];
         hello[..MAGIC.len()].copy_from_slice(MAGIC);
@@ -521,6 +531,8 @@ impl DumpRequest {
 struct Shared {
     handler: Box<dyn Handler>,
     key: Key,
+    /// How long a connection may take to prove itself.
+    hello_within: Duration,
     /// The app's process: the only one whose dump is written.
     parent: u32,
     /// That process, held open: while it is, its id names no other. None: no dump is written.
@@ -560,6 +572,18 @@ pub fn serve(
     handler: Box<dyn Handler>,
     ready: impl FnOnce(u16) -> io::Result<()>,
 ) -> Result<(), String> {
+    serve_within(key, parent, app, handler, HELLO_HERE, ready)
+}
+
+/// [`serve`] with its own limit for a connection's hello.
+fn serve_within(
+    key: Key,
+    parent: u32,
+    app: Option<OwnedHandle>,
+    handler: Box<dyn Handler>,
+    hello_within: Duration,
+    ready: impl FnOnce(u16) -> io::Result<()>,
+) -> Result<(), String> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .map_err(|e| format!("no port on 127.0.0.1: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -569,6 +593,7 @@ pub fn serve(
     let shared = Arc::new(Shared {
         handler,
         key,
+        hello_within,
         parent,
         app,
         clients: AtomicUsize::new(0),
@@ -627,9 +652,9 @@ fn accept(stream: TcpStream, shared: &Arc<Shared>) {
 
 /// The monitor's side of the hello: the app's challenge, the monitor's challenge and proof, the
 /// app's proof. True when the app proved itself.
-fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
-    let deadline = Instant::now() + HELLO_WITHIN;
-    stream.set_write_timeout(Some(HELLO_WITHIN))?;
+fn hello(stream: &mut TcpStream, key: &Key, within: Duration) -> io::Result<bool> {
+    let deadline = Instant::now() + within;
+    stream.set_write_timeout(Some(within))?;
     let mut first = [0u8; MAGIC.len() + KEY];
     read_by(stream, &mut first, deadline)?;
     if !same(&first[..MAGIC.len()], MAGIC) {
@@ -650,7 +675,10 @@ fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
 fn connection(mut stream: TcpStream, pending: Pending) {
     let shared = pending.0.clone();
     let _ = stream.set_nodelay(true);
-    let proved = matches!(hello(&mut stream, &shared.key), Ok(true));
+    let proved = matches!(
+        hello(&mut stream, &shared.key, shared.hello_within),
+        Ok(true)
+    );
     drop(pending);
     if !proved {
         tracing::warn!("crash monitor: a connection that didn't prove itself was closed");
