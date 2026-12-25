@@ -1010,6 +1010,7 @@ fn an_open_undo_that_hit_another_entry_is_said() {
         "{said}"
     );
     assert!(said.contains("evil.exe"), "{said}");
+    assert!(said.contains("couldn't be put on the disk"), "{said}");
 }
 
 /// Several at once are one sentence, so it stays in its column.

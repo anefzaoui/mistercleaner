@@ -541,7 +541,10 @@ impl Switching {
                     self.passed.push(id);
                 }
                 self.undo = last(&batches, &self.passed);
-                self.end(Some(undone(&all, &names)));
+                let steps = batches.iter().filter(|b| b.id == id);
+                let steps = steps.flat_map(|b| b.steps.values());
+                let open: Vec<u32> = steps.filter(|s| unsettled(s)).map(|s| s.seq).collect();
+                self.end(Some(undone(&all, &open, &names)));
             }
             (News::Failed(f), Step::Opening(want)) => {
                 self.unclear = Some(not_looked_up(&f));
@@ -921,7 +924,8 @@ fn last(batches: &[BatchView], passed: &[u64]) -> Option<(u64, String)> {
     batches.iter().rev().filter(stands).find_map(ours)
 }
 
-fn undone(all: &[(u32, Undid)], names: &Names) -> String {
+/// What came of an undo. `open`: the changes whose undo Windows couldn't put on the disk.
+fn undone(all: &[(u32, Undid)], open: &[u32], names: &Names) -> String {
     let mut said = match all.iter().filter(|(_, u)| *u == Undid::Done).count() {
         0 => Vec::new(),
         1 => vec!["Undone: the entry is as it was.".to_string()],
@@ -963,12 +967,10 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
             Undid::Failed(why) => format!("{name}: not undone: {why}."),
         });
     }
-    let open = |(_, u): &&(u32, Undid)| matches!(u, Undid::Failed(UndoError::NotOnDisk(_)));
-    let open: Vec<u32> = all.iter().filter(open).map(|(n, _)| *n).collect();
     if !open.is_empty() {
         said.push(format!(
             "{}: Windows' old record is back, but couldn't be put on the disk: a restart may bring the switch back. Undo tries again.",
-            some(&open, names)
+            some(open, names)
         ));
     }
     said.join(" ")
