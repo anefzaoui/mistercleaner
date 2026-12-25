@@ -271,6 +271,35 @@ fn it_waits_for_another_page_and_goes_on() {
     p.switching.answer(false);
 }
 
+/// The page is done with its session before that has ended: here its thread is held back, as a slow PC
+/// may do. Nobody else gets in until it is gone, and an order of that moment waits for it.
+#[test]
+fn an_idle_page_may_still_have_its_session() {
+    use std::sync::mpsc;
+    let mut p = Page::new();
+    let (system, dir) = (p.system.clone(), p.dir.path().to_path_buf());
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Arc::new(Mutex::new(wait));
+    let open = move |_: &Context| {
+        let wait = wait.clone();
+        // Once `go` is dropped nothing is held back any more.
+        let held = move || _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(60));
+        own_changes::made_up_waking(&dir, system.clone(), held)
+    };
+    p.switching = Switching::with(Box::new(open), p.mine.watch(&p.system));
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    let next = own_changes::made_up(p.dir.path(), p.system.clone());
+    assert_eq!(next.err(), Some(Refused::Busy));
+    p.press(&["Chat"], false);
+    assert_eq!(p.switching.said(), Some(BUSY));
+    drop(go);
+    p.until(Switching::shows_a_question);
+    assert_eq!(p.yes(), "Chat is switched off.");
+    own_changes::let_go(p.dir.path());
+    assert!(own_changes::made_up(p.dir.path(), p.system.clone()).is_ok());
+}
+
 /// Stopped in the middle of a switch: the page looks up what stands and says so, and what was done
 /// can be undone.
 #[test]

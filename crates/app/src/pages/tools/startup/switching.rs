@@ -259,7 +259,8 @@ impl Switching {
         }
     }
 
-    /// Nothing is asked of the engine, so the buttons can be used.
+    /// Nothing is asked of the engine, so the buttons can be used. The last session may still be ending:
+    /// an order of that moment waits for it.
     pub fn idle(&self) -> bool {
         matches!(self.step, Step::Idle)
     }
