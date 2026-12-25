@@ -166,10 +166,11 @@ type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
 /// the monitor names them from local files only.
 fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
     Panic {
-        message: info
-            .payload_as_str()
-            .unwrap_or("(a panic without a message)")
-            .to_owned(),
+        message: crate::caught::unquoted(
+            info.payload_as_str()
+                .unwrap_or("(a panic without a message)"),
+        )
+        .into_owned(),
         location: info.location().map(|l| l.to_string()).unwrap_or_default(),
         thread: std::thread::current()
             .name()
