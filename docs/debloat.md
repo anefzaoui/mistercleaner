@@ -80,10 +80,14 @@ there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
 - "Removed" is said only when the app is gone in every version. An app Windows gave no answer for is
   "Not known yet"; that is looked at again whenever the results are opened, and settled after ten
   minutes: an app that is still there then, and that Windows doesn't say it is at work on, wasn't removed.
+  After a crash the ten minutes count from the first look, as the computer may have been off since.
 - An app that others run on, or add to, stays: Windows would remove those with it, without a word.
 - **Removed apps** lists what became of each, and the earlier removals from the journal. **Put back**
   is a try with the files Windows may still have, never the app's data. **Open in the Store** opens
   the app's page, only when pressed.
+- The journal keeps what was; the list compares it with what Windows has now. An app that was put back,
+  or wasn't removed, and is gone all the same says so, and can be put back where there is a way back now.
+  One that can't be looked at isn't called gone.
 - Started as administrator, or as another account, Mister Cleaner removes nothing here: apps belong
   to the account that uses them.
 

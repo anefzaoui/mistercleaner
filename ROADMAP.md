@@ -277,6 +277,8 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
     - 🔄 The page's tick boxes, question, result and "Put back": built, and tried with made-up apps; the button works only in a build for trying, in a virtual machine, until the round above is done
     - ✅ Edge is never offered there: its package is only its entry in Windows
     - ✅ Nor is any other package that is only a program's entry in Windows: the program would stay, and be said to be removed
+    - ✅ "Removed apps" compares its journal with what Windows has now: an app that was put back, or not removed, and is gone all the same says so, and can be put back while there is a way back
+    - ✅ After a crash, "not removed" is said ten minutes after the first look, however long the computer was off
     - ✅ The page says by itself when an earlier removal was cut in the middle, and a cut "Put back" is told from a cut removal
     - ✅ Twelve more apps and a codec the Microsoft Store no longer offers need a yes of their own before they go; for every other app the question has a link to its page in the Store, to look first
     - ✅ Before a codec goes, its question says that some photos, videos or sounds may no longer open
