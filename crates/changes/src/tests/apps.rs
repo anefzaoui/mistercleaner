@@ -817,8 +817,11 @@ fn a_put_back_again_that_cant_be_looked_at_isnt_a_removal_not_known() {
             engine.undo_change(1, 1, no).expect("put back");
         }
         env.fake.take_package(&one);
-        env.fake
-            .before_op(Op::RegisterApp, 0, |f| f.hide_apps(true));
+        // Neither by its family nor by its full name.
+        env.fake.before_op(Op::RegisterApp, 0, |f| {
+            f.hide_apps(true);
+            f.no_app_read(true);
+        });
         assert!(engine.undo_change(1, 1, no).is_err());
         let step = |e: &Engine<FakeSystem>| {
             let s = &e.batch(1).expect("batch").steps[&1];
@@ -828,6 +831,7 @@ fn a_put_back_again_that_cant_be_looked_at_isnt_a_removal_not_known() {
         drop(engine);
         // The next start reads the same.
         env.fake.hide_apps(false);
+        env.fake.no_app_read(false);
         assert_eq!(step(&theirs(&env).0), (Status::Done, true));
     }
 }
