@@ -436,11 +436,14 @@ impl<T: Document> Store<T> {
     }
 }
 
+/// How long a store that goes waits for its last write.
+pub const CLOSING: Duration = Duration::from_secs(5);
+
 impl<T: Document> Drop for Store<T> {
     /// What is waiting is written before the store goes, and tried once more when that fails (for up
-    /// to 5 seconds; the writer goes on after them, and [`LastCall::save`] waits for it).
+    /// to [`CLOSING`]; the writer goes on after it, and [`LastCall::save`] waits for that).
     fn drop(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + CLOSING;
         if self.fresh.is_some() && self.saver.flush(Some(deadline)) {
             let _ = self.fresh_outcome();
         }
