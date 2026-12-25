@@ -9,7 +9,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 use mcl_debloat::apps::{App, LeftStore, Size, left_store};
 
 use super::question::{self, Answer, Question};
-use super::removed::{COLS, Just, List};
+use super::removed::{COLS, Just, List, What};
 use super::work::{
     self, Asked, At, Closed, Failure, Fate, Make, News, Order, Past, Worker, family,
 };
@@ -191,6 +191,13 @@ impl Removing {
                 if let Some(p) = at.cloned() {
                     let family = p.info.family.unwrap_or_default();
                     self.put_back(ctx, p.at, p.info.name, &family);
+                }
+            }
+            (3, "again") => {
+                let list = List::new(&self.just, &self.past, &|_| false, &when, &icon_of);
+                let mut rows = list.ids.iter().filter_map(|id| list.entry(*id));
+                if let Some(row) = rows.find(|e| e.what == What::GoneAgain) {
+                    self.table.list.sel.set(row.id);
                 }
             }
             _ => {}

@@ -6,7 +6,7 @@
 //! `error`, `reading`. `MCL_APPS_STATE` is a step of removing them, all made up, nothing is
 //! removed: `closed`, `raised` and `nothere` (why it is off), `ticked`, `question`, `removing`,
 //! `removed`, `busy` (the removal couldn't start), `notback` (one couldn't be put back),
-//! `cut` (an earlier removal was cut), `left` (the question about apps that left the Store). Without it
+//! `again` (one that was put back is gone again, its row selected), `cut` (an earlier removal was cut), `left` (the question about apps that left the Store). Without it
 //! every step can be gone through by hand. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
 //! an icon for each made-up app (`Paper Boat.ico`).
 
