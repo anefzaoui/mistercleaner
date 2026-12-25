@@ -4,8 +4,8 @@
 use super::super::{in_a_virtual_machine, tests::scratch};
 use super::*;
 
-/// Not opened: only a test build that was asked to, and only in a virtual machine: somebody's work
-/// machine may be one too. A release doesn't even ask.
+/// Not opened, as for every test: only a test build that was asked to, and only in a virtual machine:
+/// somebody's work machine may be one too. A release doesn't even ask.
 #[test]
 fn it_is_closed_outside_a_test_build_asked_to_in_a_virtual_machine() {
     for (opened, test_build, asked, machine, may) in [
@@ -30,8 +30,8 @@ fn only_a_plain_yes_asks_for_it() {
     }
 }
 
-/// This very build, a test build, on the PC it runs on: nobody asked, so a Hyper-V machine is closed
-/// as well.
+/// This very build, the tests' own, on the PC it runs on: closed although the constant is open, and as
+/// nobody asked, a Hyper-V machine is closed as well.
 #[test]
 fn this_pc_starts_none() {
     assert!(!is_open());
@@ -162,11 +162,57 @@ fn one_place_starts_and_one_place_says_yes() {
     assert_eq!(text(page).matches(".yes()").count(), 1);
     // The constant is asked where the start is, not only at the button.
     let packed: String = text(starter).split_whitespace().collect();
-    let asks = "may_start(crate::abilities::UNINSTALL,";
+    let asks = "may_start(opened,test_build,";
     assert_eq!(packed.matches(asks).count(), 1);
+    let opened = "letopened=crate::abilities::UNINSTALL&&!cfg!(test);";
+    assert_eq!(packed.matches(opened).count(), 1);
     assert_eq!(text(starter).matches("may_start(").count(), 2);
     assert_eq!(text(starter).matches("by_the_shell(").count(), 2);
     assert_eq!(text(starter).matches("by_its_path(").count(), 2);
+}
+
+/// Whatever starts a program stands in a file that is named here with why; the tests may start some.
+#[test]
+fn what_starts_a_program_is_known() {
+    let ways = [
+        "Command::new(",
+        "CreateProcess",
+        "ShellExecute",
+        "ShellRun",
+        "IShellDispatch",
+        "WinExec(",
+        "Win32_Process",
+    ];
+    let all = sources();
+    let known: Vec<&str> = all
+        .iter()
+        .filter(|(_, text)| {
+            // Without its tests, which end where a line is their closing brace alone.
+            let tests = ["\nmod tests {", "\npub(crate) mod tests {"];
+            let (own, after) = match tests.iter().find_map(|t| text.split_once(t)) {
+                Some((own, rest)) => (own, rest.split_once("\n}").map_or("", |r| r.1)),
+                None => (text.as_str(), ""),
+            };
+            let own = [own, after].concat();
+            let code = own.lines().map(|l| l.split("//").next().unwrap());
+            code.into_iter().any(|l| ways.iter().any(|w| l.contains(w)))
+        })
+        .map(|(path, _)| path.rsplit_once("/src/").unwrap().1)
+        .collect();
+    let mut known = known;
+    known.sort_unstable();
+    assert_eq!(
+        known,
+        [
+            // Web pages and folders, by the desktop's own shell.
+            "win32.rs",
+            // Mister Cleaner itself: its helper for restore points.
+            "win32/changes/start.rs",
+            // A program's own uninstaller, after the question.
+            "win32/uninstaller.rs",
+        ],
+        "a new place that starts a program: say here what it starts, and why it needs no question"
+    );
 }
 
 /// How a process stands: this one runs, and so the wait gives up; and there is one that Windows gave

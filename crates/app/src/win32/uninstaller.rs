@@ -25,16 +25,12 @@ use crate::tools::uninstall::run::{self, News, Not, Open, Stands, Starter, Yes};
 use crate::tools::uninstall::start::{self, Cant, Here, Start};
 
 /// Whether this Mister Cleaner may start an uninstaller: when [`crate::abilities::UNINSTALL`] says
-/// so, and until the way is proven only a test build that was asked to, in a test machine
-/// ([`may_start`]).
+/// so. The tests run on somebody's own PC, so for them it is closed all the same, but where a test
+/// machine's script asked for it ([`may_start`]).
 pub fn is_open() -> bool {
+    let opened = crate::abilities::UNINSTALL && !cfg!(test);
     let test_build = cfg!(any(debug_assertions, feature = "dev"));
-    may_start(
-        crate::abilities::UNINSTALL,
-        test_build,
-        &asked,
-        &super::in_a_virtual_machine,
-    )
+    may_start(opened, test_build, &asked, &super::in_a_virtual_machine)
 }
 
 /// Once it is opened, everywhere; before, only a test build that was asked to, in a virtual machine:

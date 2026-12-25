@@ -580,8 +580,8 @@ mod tests {
         );
         assert_eq!(role_with(&line("--section custom"), false), Role::App);
         // What a build people get does.
-        use abilities::{CLEAN, FIX_REGISTRY, UNINSTALL};
-        let acts = CLEAN || FIX_REGISTRY || UNINSTALL;
+        use abilities::{CLEAN, FIX_REGISTRY};
+        let acts = CLEAN || FIX_REGISTRY;
         let tests = cfg!(any(debug_assertions, feature = "dev"));
         assert_eq!(restore_points(), acts || tests);
     }

@@ -23,16 +23,18 @@ made; that is all it shows, it doesn't replace a signature. Leave your antivirus
 protection switched on, also if they block it: tell us instead.
 
 WHAT WORKS, AND WHAT DOESN'T YET
-This version only looks at your PC. It keeps its own settings, log and crash reports.
+This version changes one thing on your PC, when you ask it to: Tools > Uninstall starts a program's own
+uninstaller. Else it only looks, and keeps its own settings, log and crash reports.
 * Nothing is cleaned yet: Run Cleaner is grey.
 * Nothing in the registry is fixed yet.
 * What starts with Windows can't be switched off yet.
-* No program is uninstalled yet.
 * Store apps can't be removed yet.
 * Nothing is deleted for good yet.
 
 What works:
 - Options: Settings. The theme: light, dark, or as Windows has it.
+- Tools: Uninstall. The installed programs. Its Uninstall button starts the selected program's own
+  uninstaller, after a question each time.
 Check for updates, in the bottom bar, asks GitHub for the latest version. It never offers a test
 version: a newer one of these comes only from where you got this one.
 
@@ -42,7 +44,6 @@ What only reads and shows:
 - Registry. Tick what to look for and choose Scan for Issues: it lists entries that lead nowhere, says of
   each why, and can save the list as a text file. Nine of its checks aren't there yet.
 - Tools: Startup. The programs that start with Windows. Its other three tabs are empty.
-- Tools: Uninstall. The installed programs. Its Uninstall button is off.
 - System Info: Summary, Operating System, CPU, RAM, Motherboard, Storage, Network. What is in this PC.
 - System Info: Graphics, Optical Drives, Audio, Peripherals. Few facts so far, or none.
 - Debloat: Apps. Your Store apps, with their sizes.
@@ -55,6 +56,11 @@ What isn't built yet: each page says so, and what it will do.
 - Debloat: Windows Components, Privacy, AI Features, Edge and Others, Update Settings, Performance,
   Services and Tasks, Network, Security, Taskbar and Start, File Explorer, Desktop and Input.
 - Options: Cookies, Include, Exclude, Scheduling, Smart Cleaning, Users, Updates, Advanced, Privacy.
+
+HOW TO UNDO
+Mister Cleaner can't undo what a program's own uninstaller does: the question before each start says
+so. To have the program back, install it again. Settings and files the uninstaller removed may be gone
+for good, so keep a copy of what you need first.
 
 KNOWN LIMITS
 * The window needs a graphics driver with OpenGL 2.0 or later. Without one, in many virtual machines

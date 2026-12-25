@@ -1,7 +1,7 @@
 //! Tools > Uninstall (#21): the installed programs, in the reference's layout
 //! (docs/spec/uninstall.md). Uninstall starts the selected program's own uninstaller, after a
-//! question ([`asking`]); it is off outside test machines until that is proven. The other buttons
-//! that would change something are off until each has its own way back.
+//! question ([`asking`]). The other buttons that would change something are off until each has its
+//! own way back.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -37,10 +37,10 @@ const COLS: [Col; 5] = [
     Col::new("Version", 160.0),
 ];
 
-/// Why the buttons beside the list are off.
+/// Why the buttons beside the list are off where no uninstaller is started: outside Windows.
 const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now.";
 
-/// The same once Uninstall works.
+/// The same where Uninstall works.
 const OTHERS_OFF: &str = "Repair, Rename, Delete and saving the list aren't available yet.";
 
 /// Beside an uninstaller that is open, for one that never closes.
@@ -250,6 +250,14 @@ impl State {
             let program = item.program.clone();
             self.asking.made_up(which, &program);
         }
+    }
+
+    /// What is said beside the list of the uninstallers that were started.
+    fn says(&self) -> Option<String> {
+        self.asking.says(&|gone| {
+            let mut programs = self.items.iter().map(|i| &i.program);
+            programs.any(|p| p.name == gone.name && p.at != gone.at)
+        })
     }
 
     fn program(&self, id: usize) -> Option<&Program> {
@@ -474,12 +482,6 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.table = own;
     st.shown = shown;
 
-    // The button and the start behind it are there, and open in a test machine only. This goes, and
-    // the constant is set, once the start is proven there.
-    const _: () = assert!(
-        !crate::abilities::UNINSTALL,
-        "the start of an uninstaller isn't proven yet"
-    );
     let open = st.asking.is_open();
     let mut offs = vec![("Repair", 141.0), ("Rename", 179.0), ("Delete", 217.0)];
     if open {
@@ -504,7 +506,7 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     }
     let mut store = 370.0f32;
     let id = Id::unique("tools-news");
-    match (open, st.asking.says()) {
+    match (open, st.says()) {
         // What just happened may take more lines.
         (true, Some(says)) => {
             let mut end = parts::news(ui, id, r, 314.0, &says);
@@ -526,7 +528,7 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     if st.windows.is_none() {
         st.windows = crate::win32::windows_numbers();
     }
-    if has_store(st.windows) {
+    if has_store(st.windows) && parts::has_room(ui, r, store, STORE) {
         parts::aside(ui, r, store, STORE);
     }
 }

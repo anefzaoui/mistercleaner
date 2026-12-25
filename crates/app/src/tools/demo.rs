@@ -241,10 +241,11 @@ pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
 /// machine: it can be pressed, the question (with a long command, as administrator, for an entry that
 /// lies, for a product of Windows' installer, while one that isn't waited for may be open), and what is
 /// said after it.
-pub const STARTS: [&str; 19] = [
+pub const STARTS: [&str; 23] = [
     "ready",
     "ask",
     "ask-long",
+    "ask-most",
     "ask-raised",
     "ask-hostile",
     "ask-product",
@@ -254,8 +255,11 @@ pub const STARTS: [&str; 19] = [
     "open",
     "open-gone",
     "left",
+    "left-gone",
     "gone",
+    "another",
     "still",
+    "busy",
     "unknown",
     "refused",
     "cant-raised",
@@ -289,6 +293,18 @@ pub fn start(which: &str, p: &super::uninstall::Program) -> super::uninstall::st
             file: r"C:\Windows\System32\msiexec.exe".into(),
             arguments: "/X{0A1B2C3D-1111-2222-3333-444455556666}".into(),
             folder: r"C:\Windows\System32".into(),
+            product: Some(p.name.clone()),
+        };
+    }
+    if which == "ask-most" {
+        // As long as a command may be, for a product of Windows' installer.
+        let file = folder.join("uninstall.exe");
+        let left = super::uninstall::start::MOST_SHOWN - file.to_string_lossy().len() - 3;
+        let arguments = r"/log=C:\ProgramData\Example\remove.log /quietly=no ".repeat(20);
+        return super::uninstall::start::Start {
+            arguments: arguments[..left].trim_end().into(),
+            file,
+            folder,
             product: Some(p.name.clone()),
         };
     }

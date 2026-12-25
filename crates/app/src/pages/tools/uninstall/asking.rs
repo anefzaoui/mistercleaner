@@ -121,6 +121,8 @@ impl Asked {
 /// An uninstaller after the yes: what is told of it, and the last of it.
 struct Going {
     name: String,
+    /// The program as the list had it; none in some tests.
+    program: Option<Program>,
     installer: bool,
     /// None once it is over.
     news: Option<Receiver<News>>,
@@ -272,7 +274,8 @@ impl Asking {
     /// The person said yes to `question`. The thread waits as long as the uninstaller is open: it
     /// isn't one of the readings, which have a limit.
     fn start(&mut self, ctx: &egui::Context, question: Question) {
-        let name = short(&question.program.name);
+        let name = short(&question.program.name, NAME);
+        let program = Some(question.program.clone());
         let installer = question.start.product.is_some();
         let yes = question.yes();
         let (desk, ctx) = (self.desk.clone(), ctx.clone());
@@ -303,6 +306,7 @@ impl Asking {
         self.going.retain(|g| g.news.is_some());
         self.going.push(Going {
             name,
+            program,
             installer,
             news: Some(news),
             last: None,
@@ -311,12 +315,13 @@ impl Asking {
     }
 
     /// What is said beside the list: the newest, and in short what became of the ones before it.
-    pub fn says(&self) -> Option<String> {
-        /// There is room for no more.
+    /// `another`: whether the list has another program of the same name.
+    pub fn says(&self, another: &dyn Fn(&Program) -> bool) -> Option<String> {
+        /// There is room for no more, in the smallest window either.
         const BEFORE: usize = 2;
         let mut going = self.going.iter().rev();
         let newest = match &self.at {
-            At::Nothing | At::Asking(..) => going.next().map(Going::says),
+            At::Nothing | At::Asking(..) => going.next().map(|g| g.says(another)),
             At::Looking(..) => Some("Looking up its uninstaller…".into()),
             At::Said(s) => Some(s.clone()),
         };
@@ -336,16 +341,16 @@ impl Asking {
             _ if which.starts_with("ask") => {
                 let program = match which {
                     "ask-hostile" => demo::hostile(p),
+                    "ask-most" => Program {
+                        whose: Some("for everyone on this computer"),
+                        ..p.clone()
+                    },
                     _ => p.clone(),
                 };
                 self.at = At::Asking(Asked::new(Question { program, start }));
-                if which == "ask-left" {
-                    self.going = vec![Going::made_up(
-                        "Example Writer",
-                        None,
-                        Some(News::Open),
-                        true,
-                    )];
+                if matches!(which, "ask-left" | "ask-most") {
+                    let left = |name| Going::made_up(name, None, Some(News::Open), true);
+                    self.going = vec![left("Example Writer")];
                 }
                 return;
             }
@@ -362,8 +367,9 @@ impl Asking {
                 return;
             }
             "open" | "left" => News::Open,
-            "open-gone" => News::Gone,
-            "gone" => closed(Some(false), 0),
+            "open-gone" | "left-gone" => News::Gone,
+            "gone" | "another" => closed(Some(false), 0),
+            "busy" => closed(Some(true), 1618),
             "still" => closed(Some(true), 0),
             "unknown" => closed(None, 0),
             "unseen" => News::Closed {
@@ -375,16 +381,25 @@ impl Asking {
             _ => return,
         };
         self.at = At::Nothing;
-        let product = start.product.as_deref();
+        let product = match which {
+            "busy" => Some("x"),
+            _ => start.product.as_deref(),
+        };
         self.going = vec![Going::made_up(
             &p.name,
             product,
             Some(last),
-            which == "left",
+            which.starts_with("left"),
         )];
+        if which == "another" {
+            let mut gone = p.clone();
+            gone.at.1.push_str(" older");
+            self.going[0].program = Some(gone);
+        }
         if which == "second" {
             let first = Going {
                 name: "Example Writer".into(),
+                program: None,
                 installer: false,
                 news: None,
                 last: Some(closed(Some(true), 0)),
@@ -398,8 +413,8 @@ impl Asking {
 const LATE: &str = "Nothing was started: Windows didn't answer in time. Try again.";
 const FAILED: &str = "Nothing was started: Mister Cleaner had an error. Its log says more.";
 
-/// The question's words. What is started comes first and stays in sight while the rest scrolls; no
-/// program writes it, it is worked out from the entry. Everything a program wrote about itself
+/// The question's words. That it can't be undone and what is started come first and stay in sight while
+/// the rest scrolls; no program writes them, the command is worked out from the entry. Everything a program wrote about itself
 /// stands after a label of ours, on one line that is cut, so it can neither push the command away
 /// nor pass for one of our own lines.
 struct Told {
@@ -407,10 +422,12 @@ struct Told {
     /// What a program wrote: our label, and its words.
     rows: Vec<(&'static str, String)>,
     ours: Vec<String>,
-    /// All of the command was drawn where it can be seen.
+    /// All that stays was drawn where it can be seen: [`NO_WAY_BACK`] and the command.
     readable: bool,
 }
 
+const NO_WAY_BACK: &str =
+    "Mister Cleaner can't undo this. To have the program back, install it again.";
 const STARTED: &str = "This is started:";
 /// Said in place of the rest when the window is too low for the command.
 const TOO_LOW: &str = "The window is too small to show the whole command. Make it larger to go on.";
@@ -465,10 +482,6 @@ impl Told {
                      what it removes, and that may include your settings and files in the program."
             )),
             other,
-            Some(
-                "Mister Cleaner can't undo this. To have the program back, install it again."
-                    .into(),
-            ),
             Some(rights.into()),
         ];
         Told {
@@ -481,7 +494,7 @@ impl Told {
 
     /// All of it, for a screen reader.
     fn said(&self) -> String {
-        let mut all = vec![format!("{STARTED} {}", self.command)];
+        let mut all = vec![NO_WAY_BACK.into(), format!("{STARTED} {}", self.command)];
         all.extend(self.rows.iter().map(|(label, s)| format!("{label} {s}")));
         all.extend(self.ours.iter().cloned());
         all.join("\n")
@@ -491,10 +504,11 @@ impl Told {
         lines(s, |s| text::width(ui, s, UI) <= width)
     }
 
-    /// How high the part that stays is: the command under its heading.
+    /// How high the part that stays is: no way back, and the command under its heading.
     fn top(&self, ui: &Ui, width: f32) -> f32 {
+        let undo = Self::broken(ui, NO_WAY_BACK, width).len();
         let lines = Self::broken(ui, &self.command, width).len();
-        (1 + lines) as f32 * LINE + UNDER
+        undo as f32 * LINE + UNDER + (1 + lines) as f32 * LINE + UNDER
     }
 }
 
@@ -515,21 +529,23 @@ impl Words for Told {
             let place = Rect::from_min_size(pos2(at.min.x, y), size);
             dialog::paragraph(ui, id.with(("said", n)), place, said);
         };
+        let undo = Self::broken(ui, NO_WAY_BACK, at.width());
         let command = Self::broken(ui, &self.command, at.width());
         let top = self.top(ui, at.width());
         // Two lines of the rest have to be in sight as well.
         self.readable = top + 2.0 * LINE <= view.height();
 
-        node(
-            ui,
-            0,
-            view.min.y,
-            1 + command.len(),
-            &format!("{STARTED} {}", self.command),
-        );
-        text::draw(ui, pos2(at.min.x, view.min.y), STARTED, UI_BOLD, t.text, bg);
+        node(ui, 0, view.min.y, undo.len(), NO_WAY_BACK);
+        for (n, line) in undo.iter().enumerate() {
+            let y = view.min.y + n as f32 * LINE;
+            text::draw(ui, pos2(at.min.x, y), line, UI, t.text, bg);
+        }
+        let started = view.min.y + undo.len() as f32 * LINE + UNDER;
+        let said = format!("{STARTED} {}", self.command);
+        node(ui, 1, started, 1 + command.len(), &said);
+        text::draw(ui, pos2(at.min.x, started), STARTED, UI_BOLD, t.text, bg);
         for (n, line) in command.iter().enumerate() {
-            let y = view.min.y + (n + 1) as f32 * LINE;
+            let y = started + (n + 1) as f32 * LINE;
             text::draw(ui, pos2(at.min.x, y), line, UI, t.text, bg);
         }
         if !self.readable {
@@ -538,7 +554,7 @@ impl Words for Told {
             let high = said.len() as f32 * LINE + 4.0;
             let place = Rect::from_min_max(pos2(view.min.x, view.max.y - high), view.max);
             ui.painter().rect_filled(place, 0.0, bg);
-            node(ui, 1, place.min.y, said.len(), TOO_LOW);
+            node(ui, 2, place.min.y, said.len(), TOO_LOW);
             for (n, line) in said.iter().enumerate() {
                 let y = place.min.y + 4.0 + n as f32 * LINE;
                 text::draw(ui, pos2(at.min.x, y), line, UI_BOLD, t.text, bg);
@@ -551,7 +567,7 @@ impl Words for Told {
         ui.set_clip_rect(rest);
         let mut y = at.min.y + top;
         for (n, (label, s)) in self.rows.iter().enumerate() {
-            node(ui, 1 + n, y, 1, &format!("{label} {s}"));
+            node(ui, 2 + n, y, 1, &format!("{label} {s}"));
             text::draw(ui, pos2(at.min.x, y), label, UI, t.text_dim, bg);
             let (short, _) = fit(ui, s, at.width() - LABEL);
             text::draw(ui, pos2(at.min.x + LABEL, y), &short, UI, t.text, bg);
@@ -560,7 +576,7 @@ impl Words for Told {
         y += UNDER;
         for (n, s) in self.ours.iter().enumerate() {
             let broken = Self::broken(ui, s, at.width());
-            node(ui, 1 + self.rows.len() + n, y, broken.len(), s);
+            node(ui, 2 + self.rows.len() + n, y, broken.len(), s);
             for line in broken {
                 text::draw(ui, pos2(at.min.x, y), &line, UI, t.text, bg);
                 y += LINE;
@@ -571,13 +587,16 @@ impl Words for Told {
     }
 }
 
-/// A name as it fits beside the list.
-fn short(name: &str) -> String {
-    const MOST: usize = 40;
-    if name.chars().count() <= MOST {
+/// How many characters of a name fit beside the list, and of one before the newest.
+const NAME: usize = 40;
+const NAME_BEFORE: usize = 20;
+
+/// A name in `most` characters.
+fn short(name: &str, most: usize) -> String {
+    if name.chars().count() <= most {
         return name.into();
     }
-    let cut: String = name.chars().take(MOST - 1).collect();
+    let cut: String = name.chars().take(most - 1).collect();
     format!("{}…", cut.trim_end())
 }
 
@@ -587,7 +606,8 @@ impl Going {
         let (tell, news) = mpsc::channel();
         std::mem::forget(tell);
         Going {
-            name: short(name),
+            name: short(name, NAME),
+            program: None,
             installer: product.is_some(),
             news: Some(news),
             last,
@@ -629,24 +649,45 @@ impl Going {
         changed
     }
 
-    /// [`Going::says`] beside the news of a newer one.
+    /// Whether Windows' installer said that the end needs a restart.
+    fn restarts(&self) -> bool {
+        const RESTARTS: [u32; 2] = [1641, 3010];
+        let Some(News::Closed { code, .. }) = self.last else {
+            return false;
+        };
+        self.installer && code.is_some_and(|c| RESTARTS.contains(&c))
+    }
+
+    /// [`Going::says`] beside the news of a newer one. That it may still be open is said by the
+    /// question before the next start.
     fn in_short(&self) -> String {
-        let name = &self.name;
+        let name = short(&self.name, NAME_BEFORE);
         match self.last {
-            Some(News::Closed { listed, .. }) if listed != Some(false) => match listed {
-                Some(_) => format!("{name} is still in the list."),
-                None => format!("Whether {name} is still installed isn't known."),
-            },
-            _ => self.says(),
+            _ if self.restarts() => format!("Windows has to restart to finish {name}."),
+            Some(News::Gone)
+            | Some(News::Closed {
+                listed: Some(false),
+                ..
+            }) => format!("{name} is no longer in the list."),
+            Some(News::Closed {
+                listed: Some(true), ..
+            }) => format!("{name} is still in the list."),
+            Some(News::Not(_)) => format!("The uninstaller of {name} wasn't started."),
+            None | Some(News::Open) if self.news.is_some() => {
+                format!("The uninstaller of {name} may still be open.")
+            }
+            _ => format!("{name} may still be installed."),
         }
     }
 
-    fn says(&self) -> String {
+    fn says(&self, another: &dyn Fn(&Program) -> bool) -> String {
         /// What Windows' installer closes with.
         const CANCELLED: u32 = 1602;
         const BUSY: u32 = 1618;
-        const RESTARTS: [u32; 2] = [1641, 3010];
         let name = &self.name;
+        // An update may write itself under a new key: its name stays in the list.
+        let another = self.program.as_ref().is_some_and(another);
+        let entry = if another { "This entry of " } else { "" };
         let (listed, code) = match self.last {
             None | Some(News::Open) if self.left && self.news.is_some() => {
                 return format!(
@@ -657,15 +698,14 @@ impl Going {
             Some(News::Gone) if self.news.is_none() => (Some(false), None),
             Some(News::Gone) if self.left => {
                 return format!(
-                    "{name} is no longer in the list. Mister Cleaner no longer waits for its \
+                    "{entry}{name} is no longer in the list. Mister Cleaner no longer waits for its \
                      uninstaller, which may still be open."
                 );
             }
             Some(News::Gone) => {
                 return format!(
-                    "{name} is no longer in the list, but its uninstaller is still open. Finish it \
-                     in its window. If there is none, on the taskbar either, you don't have to \
-                     wait for it."
+                    "{entry}{name} is no longer in the list, but its uninstaller is still open. \
+                     Finish it in its window. If you find none, don't wait for it."
                 );
             }
             None if self.news.is_some() => {
@@ -702,10 +742,14 @@ impl Going {
             Some(News::Closed { listed, code }) => (listed, code),
         };
         let said = code.filter(|_| self.installer);
-        let restart = said.is_some_and(|c| RESTARTS.contains(&c));
+        let restart = self.restarts();
         match (listed, said) {
             (Some(false), _) if restart => format!(
-                "{name} is no longer in the list. Windows has to restart to finish uninstalling it."
+                "{entry}{name} is no longer in the list. Windows has to restart to finish uninstalling it."
+            ),
+            (Some(false), _) if another => format!(
+                "This entry of {name} is no longer in the list. Another one of that name is: it may \
+                 be a newer version."
             ),
             (Some(false), _) => format!("{name} is no longer in the list."),
             (Some(true), _) if restart => {
@@ -716,7 +760,7 @@ impl Going {
             }
             (Some(true), Some(BUSY)) => format!(
                 "{name} is still in the list: Windows' installer is busy with another program. Try \
-                 again when that has finished."
+                 again when that has finished. If it doesn't finish, restart Windows first."
             ),
             (Some(true), _) if code.is_none() => format!(
                 "The uninstaller of {name} was started. Mister Cleaner can't see whether it has \

@@ -1,7 +1,7 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them for people. (Uninstall's start is there, open in a
-//! test machine only. Other pages will change a PC too, such as Browser
-//! Plugins and System Restore; their acts aren't here yet.)
+//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. One is
+//! open: Tools > Uninstall starts a program's own uninstaller, after a question each time. (Other
+//! pages will change a PC too, such as Browser Plugins and System Restore; their acts aren't here
+//! yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
 //! `false`. So a constant can't be set alone, in front of a button that does nothing: the change
@@ -29,8 +29,9 @@ const _: () = assert!(
     "not proven in the test machines yet: the change that has the proof takes this out"
 );
 
-/// Tools > Uninstall: starting a program's own uninstaller.
-pub const UNINSTALL: bool = false;
+/// Tools > Uninstall: starting a program's own uninstaller. `win32/uninstaller.rs` asks it at each
+/// start. No test ever finds it open.
+pub const UNINSTALL: bool = true;
 
 /// Removing Store apps (Debloat > Apps). The page and whatever starts a removal both ask it
 /// (`pages/debloat/work.rs`); while it is `false`, only a build for trying does it, in a virtual
@@ -43,8 +44,9 @@ pub const DELETE_FOR_GOOD: bool = false;
 /// Not an act either: whether one is there that changes what is the whole computer's. The change engine
 /// asks for a restore point before each of those, of a helper run of the program (`--restore-point`),
 /// which answers nobody while this is `false`. (Startup's switch and the removal of the account's own
-/// Store apps take none: that needs an administrator.)
-pub const RESTORE_POINT: bool = CLEAN || FIX_REGISTRY || UNINSTALL;
+/// Store apps take none: that needs an administrator. Nor does Uninstall: Windows' installer and many
+/// others take their own, and we change nothing.)
+pub const RESTORE_POINT: bool = CLEAN || FIX_REGISTRY;
 
 #[cfg(all(test, windows))]
 mod tests {
