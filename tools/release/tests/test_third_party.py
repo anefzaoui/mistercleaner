@@ -157,6 +157,9 @@ class WhereTheTextIs(Made):
         (checkout / "LICENSE").write_text("x")
         with self.assertRaises(tp.Missing):
             self.text()
+        (checkout / "LICENSE.somewhere").write_text(" ")
+        with self.assertRaises(tp.Missing):
+            self.text()
         (checkout / "LICENSE.somewhere").write_text("Somewhere's terms")
         self.assertEqual(self.text().count("Somewhere's terms"), 1)
         # A row for it isn't needed then.
@@ -240,6 +243,12 @@ class NoticesInTheSources(Made):
         kept = self.root / "kept.txt"
         kept.write_text("Somewhere's terms")
         self.assertIn("Somewhere's terms", self.text(given={("a", "LICENSE.somewhere"): kept}))
+        # Named there, but empty, or a pointer to nowhere: no text of it was read.
+        for nothing in ("", "../LICENSE.gone"):
+            self.crate("a", {"LICENSE.somewhere": nothing})
+            self.packages.pop()
+            with self.assertRaises(tp.Missing):
+                self.text()
         # Shipped by the crate one day: the row goes.
         self.crate("a", {"LICENSE.somewhere": "Somewhere's terms"})
         self.packages.pop()

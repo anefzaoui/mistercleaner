@@ -159,6 +159,12 @@ def at_root(package: dict) -> list[Path]:
     return files
 
 
+def has_text(path: Path) -> bool:
+    """Whether a text can be read there: not from an empty file or a pointer that leads nowhere."""
+    there = pointed(path)
+    return bool(there and read(there))
+
+
 def own_texts(package: dict) -> list[str]:
     """The licence texts in the crate's own sources, with those [`at_root`]."""
     folder = folder_of(package)
@@ -195,18 +201,19 @@ def comment(lines: list[str], at: int, prose: bool) -> str:
 
 def in_sources(package: dict, own: list[str]) -> tuple[list[str], set[str]]:
     """The comments in the crate's sources that hold a copyright its own texts don't, and the
-    licence files its sources name that aren't there."""
+    licence files its sources name that aren't there with a text."""
     folder = folder_of(package)
     said = " ".join(" ".join(own).lower().split())
     notices, named = {}, set()
-    there = {p.name.lower() for p in at_root(package)}
+    there = {p.name.lower() for p in at_root(package) if has_text(p)}
     for above, folders, files in os.walk(folder):
         if Path(above) == folder:
             folders[:] = [f for f in folders if f not in NOT_BUILT]
         folders.sort()
         for name in sorted(files):
-            there.add(name.lower())
             path = Path(above) / name
+            if NAMED.match(name) and has_text(path):
+                there.add(name.lower())
             if path.suffix.lower() not in SOURCES or is_text(path, folder):
                 continue
             data = path.read_bytes()
@@ -278,7 +285,7 @@ def document(
             elif where:
                 own.append(read(where))
             else:
-                wrong.append(f"{label(package)}: its sources name {file}, which isn't there")
+                wrong.append(f"{label(package)}: its sources name {file}, which isn't there or has no text")
         for text in own:
             texts.setdefault(text, []).append(label(package))
         for text in notices:
