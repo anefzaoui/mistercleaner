@@ -79,6 +79,9 @@ fn seen(state: PastState, back: Option<Back>, today: Option<Today>) -> (What, Op
         (PastState::Returned, _) => What::Returned,
         (PastState::Stayed, _) => What::Stayed,
         (_, Some(Today::There)) => What::Again,
+        // The way back there is now, not the one there was on the day of the removal.
+        (PastState::Removed, Some(Today::Gone(way))) => return (What::Removed, way, false),
+        (PastState::Gone, Some(Today::Gone(way))) => return (What::Gone, way, false),
         (PastState::Removed, _) => What::Removed,
         (PastState::Gone, _) => What::Gone,
     };
