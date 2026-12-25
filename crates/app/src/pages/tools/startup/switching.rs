@@ -795,7 +795,8 @@ fn still_open(cut: Option<u64>, undo: Option<u64>, open: &[(u64, &str)]) -> Vec<
 }
 
 /// What is said of the switches, and undos, that Windows couldn't put on the disk before and that the
-/// engine settled as it opened, but for those `told` otherwise. It `found` each only this once.
+/// engine settled as it opened, but for those `told` otherwise. It `found` each only this once. A whole
+/// switch is spoken of only when all its entries stand so, also those that were settled before.
 fn settled(found: &[(u64, u32, Found)], batches: &[BatchView], told: &[u64]) -> Option<String> {
     let ours = batches.iter().filter(|b| !told.contains(&b.id));
     let ours = ours.filter_map(|b| {
@@ -804,12 +805,12 @@ fn settled(found: &[(u64, u32, Found)], batches: &[BatchView], told: &[u64]) -> 
             .filter(|(id, _, f)| *id == b.id && *f != Found::Purged);
         let steps: Vec<&Found> = steps.map(|(_, _, f)| f).collect();
         let what = b.title.strip_prefix(TITLE)?;
-        (!steps.is_empty()).then_some((what, steps))
+        (!steps.is_empty()).then_some((what, steps, b))
     });
     let ours: Vec<_> = ours.collect();
-    let (what, steps) = match ours.as_slice() {
+    let (what, steps, batch) = match ours.as_slice() {
         [] => return None,
-        [(what, steps)] => (cut_short(what), steps),
+        [(what, steps, batch)] => (cut_short(what), steps, batch),
         all => {
             return Some(format!(
                 "Windows couldn't put {} switches, or their undos, on the disk at first. It is known now which hold: look at the list.",
@@ -817,17 +818,23 @@ fn settled(found: &[(u64, u32, Found)], batches: &[BatchView], told: &[u64]) -> 
             ));
         }
     };
+    let stand = |fits: fn(&Status) -> bool| batch.steps.values().all(|s| fits(&s.status));
+    let on = stand(|s| *s == Status::Done);
+    // Undone, or never made: either way the record is the one from before.
+    let off = stand(|s| matches!(s, Status::Undone | Status::Failed { partial: false }));
     let all = |f: Found| steps.iter().all(|s| **s == f);
-    Some(if all(Found::Applied) {
+    Some(if on && all(Found::Applied) {
         format!("It is on the disk now and holds: {what}.")
-    } else if all(Found::Undone) {
+    } else if off && all(Found::Undone) {
         format!("Its undo is on the disk now and holds: {what}.")
-    } else if all(Found::NotApplied) {
-        format!("This switch didn't hold, the old record is back: {what}.")
-    } else if all(Found::NotUndone) {
+    } else if off && all(Found::NotApplied) {
+        // Taken back by a restart, or never written: nobody knows which.
+        format!("This switch doesn't hold, the record is as it was before it: {what}.")
+    } else if on && all(Found::NotUndone) {
         format!("Its undo didn't hold, so this switch stands: {what}.")
     } else {
-        format!("This switch, or its undo, didn't hold as it was made: {what}. Look at the list.")
+        // Something else wrote it, it couldn't be read, or its entries don't stand alike.
+        format!("This switch, or its undo, may not hold as it was made: {what}. Look at the list.")
     })
 }
 
