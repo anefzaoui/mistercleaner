@@ -411,11 +411,12 @@ static IS_DARK: AtomicBool = AtomicBool::new(false);
 
 /// The theme in use.
 pub fn get() -> &'static Theme {
-    if IS_DARK.load(Ordering::Relaxed) {
-        &DARK
-    } else {
-        &LIGHT
-    }
+    if is_dark() { &DARK } else { &LIGHT }
+}
+
+/// Whether the dark theme is in use.
+pub fn is_dark() -> bool {
+    IS_DARK.load(Ordering::Relaxed)
 }
 
 /// Uses the dark theme or the light one from now on.
