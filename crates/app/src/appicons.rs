@@ -802,9 +802,10 @@ struct Fit {
 }
 
 /// The file of `logo` (a path relative to the package's folder, as its manifest names it) that
-/// best fits `px` pixels on the ground `on`: Windows keeps each logo in qualified variants beside the plain name
-/// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); of those that suit the
-/// ground best, the smallest at least `px` wide, else the largest. High-contrast variants are left out.
+/// best fits `px` pixels on the ground `on`: Windows keeps each logo in qualified variants beside
+/// the plain name (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); of those
+/// that suit the ground best, the smallest at least `px` wide, else the largest. High-contrast
+/// variants are left out.
 pub fn package_asset(root: &Root, logo: &str, px: u32, on: On) -> Option<PathBuf> {
     // The plain name needn't exist (only its variants may), so its folder is the one checked.
     let rel = logo.trim().replace('\\', "/");
