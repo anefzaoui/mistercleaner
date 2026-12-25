@@ -36,8 +36,8 @@ Check for updates, in the bottom bar, asks GitHub for the latest version. It nev
 version: a newer one of these comes only from where you got this one.
 
 What only reads and shows:
-- Custom Clean. Tick items and choose Analyze: it lists the files each item would remove, and their
-  sizes.
+- Custom Clean. Tick items and choose Analyze: it shows for each item how many files and registry
+  entries it would remove, and their size. It doesn't name the files.
 - Tools: Startup. The programs that start with Windows. Its other three tabs are empty.
 - Tools: Uninstall. The installed programs. Its Uninstall button is off.
 - System Info: Summary, Operating System, CPU, RAM, Motherboard, Storage, Network. What is in this PC.
