@@ -38,7 +38,7 @@ What is empty, or only drawn: its buttons do nothing.
 - Tools: Drive Wiper.
 
 KNOWN LIMITS
-"""
+""" + pack.DATABASES_STAY + "\n"
 NAV = '''
     pub fn id(self) { match self { Section::Registry => "registry", } }
     pub fn label(self) -> &'static str {
@@ -308,6 +308,21 @@ class Packing(unittest.TestCase):
         # A read-me that says the app cleans is still wrong: that takes the act itself.
         source.write_text(abilities().replace("SETS_PROVEN", "SETS"))
         self.stops("SETS_PROVEN")
+
+    def test_a_read_me_says_that_databases_stay_while_they_do(self):
+        source, readme = self.root / pack.ABILITIES, self.root / "tools/release/README.txt"
+        told = README.replace(pack.DATABASES_STAY, "").replace(pack.NOT_YET["CLEAN"], "")
+        told = works(told.replace(pack.ONLY_LOOKS, ""), "Custom Clean") + pack.UNDO
+        source.write_text(abilities(["CLEAN"]))
+        readme.write_text(told)
+        self.stops("SETS_PROVEN")
+        readme.write_text(told + pack.DATABASES_STAY.replace(" ", "\n  ", 1) + "\n")
+        self.pack().unlink()
+        # They no longer do, and it still says so.
+        source.write_text(abilities(["CLEAN", "SETS_PROVEN"]))
+        self.stops("SETS_PROVEN")
+        readme.write_text(told)
+        self.pack()
 
     def test_the_real_read_me_and_the_real_app_agree_on_what_it_does(self):
         readme = (pack.ROOT / "tools/release/README.txt").read_text("utf-8")
