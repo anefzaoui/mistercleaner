@@ -362,6 +362,7 @@ impl Asking {
                 return;
             }
             "open" | "left" => News::Open,
+            "open-gone" => News::Gone,
             "gone" => closed(Some(false), 0),
             "still" => closed(Some(true), 0),
             "unknown" => closed(None, 0),
@@ -602,7 +603,7 @@ impl Going {
 
     /// Whether nothing was told yet of its end.
     fn may_be_open(&self) -> bool {
-        self.news.is_some() && matches!(self.last, None | Some(News::Open))
+        self.news.is_some() && matches!(self.last, None | Some(News::Open | News::Gone))
     }
 
     /// Takes in what was told. True when the list may have changed.
@@ -612,13 +613,15 @@ impl Going {
             match news.try_recv() {
                 Ok(News::Looking) => {}
                 Ok(n) => {
-                    changed |= matches!(n, News::Closed { .. });
+                    // Open again after it was gone: its program is back.
+                    changed |= matches!(n, News::Closed { .. } | News::Gone)
+                        || (n == News::Open && self.last == Some(News::Gone));
                     self.last = Some(n);
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     // It was started, and nobody tells any more what became of it.
-                    changed |= self.last == Some(News::Open);
+                    changed |= matches!(self.last, Some(News::Open | News::Gone));
                     self.news = None;
                 }
             }
@@ -651,6 +654,20 @@ impl Going {
                      open."
                 );
             }
+            Some(News::Gone) if self.news.is_none() => (Some(false), None),
+            Some(News::Gone) if self.left => {
+                return format!(
+                    "{name} is no longer in the list. Mister Cleaner no longer waits for its \
+                     uninstaller, which may still be open."
+                );
+            }
+            Some(News::Gone) => {
+                return format!(
+                    "{name} is no longer in the list, but its uninstaller is still open. Finish it \
+                     in its window. If there is none, on the taskbar either, you don't have to \
+                     wait for it."
+                );
+            }
             None if self.news.is_some() => {
                 return format!(
                     "Starting the uninstaller of {name}. Windows may ask for your permission."
@@ -660,7 +677,11 @@ impl Going {
                 return format!("Whether the uninstaller of {name} was started isn't known.");
             }
             Some(News::Open) if self.news.is_some() => {
-                return format!("The uninstaller of {name} is open. Follow its window.");
+                // Windows may keep its window behind others, or as a button on the taskbar only.
+                return format!(
+                    "The uninstaller of {name} is open. Follow its window. If you don't see it, look \
+                     on the taskbar."
+                );
             }
             Some(News::Open) => (None, None),
             Some(News::Not(Not::Closed)) => {
