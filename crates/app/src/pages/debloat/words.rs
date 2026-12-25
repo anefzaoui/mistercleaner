@@ -398,7 +398,7 @@ mod tests {
                 "Microsoft.Todos",
                 MS,
                 "your lists and tasks, as far as your account",
-                false,
+                true,
             ),
             (
                 "Microsoft.Paint",
@@ -437,6 +437,32 @@ mod tests {
             // Without a way back every app needs it.
             let never = although(&app, Back::Nowhere).expect(name);
             assert!(never.contains("can't be put back"), "{never}");
+        }
+    }
+
+    /// Where the text above it warns that something may be lost, the box says it too, whether or not
+    /// the app can come back.
+    #[test]
+    fn the_box_names_what_the_text_says_may_be_lost() {
+        const MS: &str = "8wekyb3d8bbwe";
+        for (name, what) in [
+            ("Microsoft.Office.OneNote", "your notebooks may be lost"),
+            ("Microsoft.PowerAutomateDesktop", "your flows may be lost"),
+            ("Microsoft.Todos", "your lists and tasks may be lost"),
+            ("Microsoft.Whiteboard", "your boards may be lost"),
+            (
+                "Microsoft.WindowsAlarms",
+                "your alarms and timers may be lost",
+            ),
+        ] {
+            let app = app(name, MS);
+            assert!(loses(&app).starts_with("You may lose"), "{name}");
+            for back in [Back::Here, Back::Store, Back::Nowhere] {
+                let said = although(&app, back).expect(name);
+                assert!(said.contains(what), "{said}");
+                let never = said.contains("can't be put back");
+                assert_eq!(never, back == Back::Nowhere, "{said}");
+            }
         }
     }
 
