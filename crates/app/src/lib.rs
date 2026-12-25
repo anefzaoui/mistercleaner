@@ -406,6 +406,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     // without a report.
     #[cfg(windows)]
     crash::clean_exit();
+    prefs::after_the_window();
     #[cfg(windows)]
     if let Err(no) = &result {
         // The log is whole before the message names it.

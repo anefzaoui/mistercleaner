@@ -41,7 +41,22 @@ const AT_THE_QUESTION: Duration = Duration::from_secs(1);
 #[cfg(windows)]
 const AT_THE_END: Duration = Duration::from_secs(3);
 
-/// The running copy's settings, for [`session_ends`].
+/// How long a save that wasn't done when the window closed is waited for once the window is gone.
+/// With it the lock goes within the time a new start waits for it (instance.rs, `HANDOVER_WAIT`).
+const AFTER_THE_WINDOW: Duration = Duration::from_secs(8);
+
+/// The window is gone: a save it didn't see the end of is waited for, since the program's end would
+/// cut it off. The log says when the last change is lost.
+pub fn after_the_window() {
+    let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(last) = last
+        && !last.save(AFTER_THE_WINDOW)
+    {
+        tracing::warn!("the last change to the settings couldn't be saved; the file is as before");
+    }
+}
+
+/// The running copy's settings, for [`session_ends`] and [`after_the_window`].
 static LAST_CALL: Mutex<Option<LastCall>> = Mutex::new(None);
 
 /// Windows ends the session (win32.rs): what waits to be saved is saved now, since Windows ends the
@@ -335,10 +350,14 @@ impl Prefs {
 
     /// What waits to be saved is saved when Windows ends the session ([`session_ends`]).
     pub fn save_at_session_end(&self) {
-        let last = self.store.as_ref().map(Store::last_call);
-        *LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()) = last;
+        *LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()) = self.last_call();
         #[cfg(windows)]
         crate::win32::on_session_end(session_ends);
+    }
+
+    /// What can wait for the last changes after the store has gone, if this copy has one.
+    pub fn last_call(&self) -> Option<LastCall> {
+        self.store.as_ref().map(Store::last_call)
     }
 
     /// The window exists: it is woken when a save ends, to show one that failed.
@@ -471,7 +490,7 @@ impl Prefs {
     }
 
     /// The window is closing: a save that failed is tried once more, and what waits is written,
-    /// before this copy lets go of its lock.
+    /// before this copy lets go of its lock. What takes longer: [`after_the_window`].
     pub fn finish(&mut self) {
         if let Some(mut store) = self.store.take() {
             if self.unsaved {
