@@ -3257,11 +3257,17 @@ impl<S: System> Engine<S> {
 
     /// Looks again at the apps whose removal Windows hadn't answered in time, and writes down what
     /// became of each: gone, or still there. One that can't be read stays unknown, and so does one
-    /// that is there less than ten minutes after it was asked for, or was found so after a crash:
-    /// Windows may still remove it. A restart of the computer proves nothing, as Windows can go on
+    /// that is there less than ten minutes after it was first noted that its outcome isn't known (as
+    /// Windows gave no answer, or at the first look after a crash): Windows may still remove it. The
+    /// time of the request itself says nothing, as the computer may have been off since. A restart of the computer proves nothing, as Windows can go on
     /// after it; while Windows says that it is at work on the app, it stays unknown.
     /// One whose way back a crash cut was gone before: it is back when it is there, else its removal
     /// stands.
+    ///
+    /// Only these are looked at. What is written down as done, undone or not made stays so in the
+    /// journal, whatever became of the app since: the person, the Store or Windows itself may have
+    /// brought it back or removed it, also right after a power cut. Whoever shows apps from the
+    /// journal has to compare them with what Windows has now.
     pub fn settle_apps(&mut self) -> Result<Vec<(u64, u32, Found)>, EngineError> {
         let now = self.now();
         let this = &*self;
@@ -3274,7 +3280,7 @@ impl<S: System> Engine<S> {
             .filter(|(b, s)| !this.foreign(b, &s.step, false))
             .map(|(b, s)| {
                 // Either way: a clock set back mustn't make it wait for years.
-                let waited = Duration::from_millis(now.abs_diff(s.time));
+                let waited = Duration::from_millis(now.abs_diff(s.unknown_since.unwrap_or(s.time)));
                 ((b.id, s.seq), waited, s.undoing, s.step.clone())
             })
             .collect();
@@ -3598,6 +3604,39 @@ impl<S: System> Engine<S> {
         }
     }
 
+    /// Whether the app of a removal that is undone, or that never happened, is gone all the same:
+    /// removed again by somebody, or by our own request after all. It can be put back then, by its
+    /// last removal. An error when Windows can't say: it isn't called gone.
+    fn app_gone(&self, at: Pos, step: &Step) -> Result<bool, UndoError> {
+        let family = |s: &Step| match &s.old {
+            State::Package(Some(p)) if s.change.removes_app() => p.family.clone(),
+            _ => None,
+        };
+        let Some(ours) = family(step) else {
+            return Ok(false);
+        };
+        if self.app_there(&step.old).map_err(UndoError::System)? {
+            return Ok(false);
+        }
+        let same = |s: &Step| family(s).is_some_and(|f| f.eq_ignore_ascii_case(&ours));
+        let steps = self.batches.values().rev().flat_map(|b| {
+            let steps = b.steps.values().rev();
+            steps.map(move |s| (b, s))
+        });
+        for (b, s) in steps {
+            if (b.id, s.seq) <= at {
+                break;
+            }
+            if same(&s.step) && !self.foreign(b, &s.step, false) {
+                return Err(UndoError::Conflict {
+                    batch: b.id,
+                    seq: s.seq,
+                });
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether a change can be undone now, and what its undo needs.
     fn undo_check(
         &self,
@@ -3624,6 +3663,8 @@ impl<S: System> Engine<S> {
             Status::Failed { partial: true } => {
                 half = !options.force && self.half_removed((batch, seq), &view.step);
             }
+            Status::Undone | Status::Failed { partial: false }
+                if self.app_gone((batch, seq), &view.step)? => {}
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
             // Windows may still be at it: what is there now says nothing.
             Status::Unknown(_) if view.step.change.removes_app() => {

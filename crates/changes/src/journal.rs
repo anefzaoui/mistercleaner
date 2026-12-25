@@ -1124,6 +1124,8 @@ pub struct StepView {
     /// Its undo was begun and hasn't ended: a [`Status::Unknown`] is about the undo then, not about
     /// the change.
     pub undoing: bool,
+    /// When it was first noted that its outcome isn't known; none when it is known.
+    pub(crate) unknown_since: Option<u64>,
     /// Lines of the journal were lost after it was written: its status may not be the last word.
     pub(crate) doubtful: bool,
 }
@@ -1247,6 +1249,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     unlocked: false,
                     looked: false,
                     undoing: false,
+                    unknown_since: None,
                     doubtful: false,
                 },
             );
@@ -1285,6 +1288,8 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             }
         }
         Record::UndoIntent { batch, seq, .. } => set(batches, *batch, *seq, |s| {
+            // One that was undone, or not made, is an app that was found gone: whoever removed it.
+            s.looked |= matches!(s.status, Status::Undone | Status::Failed { partial: false });
             s.status = Status::Undoing;
             s.undoing = true;
         }),
@@ -1316,8 +1321,16 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             set(batches, *batch, *seq, |s| s.status = Status::Purged)
         }
         Record::Recovered {
-            batch, seq, found, ..
+            batch,
+            seq,
+            time,
+            found,
         } => set(batches, *batch, *seq, |s| {
+            // The first look counts: a later one doesn't begin the wait anew.
+            s.unknown_since = match found {
+                Found::Unknown(_) => s.unknown_since.or(Some(*time)),
+                _ => None,
+            };
             // An undo that a crash cut doesn't tell who made the change.
             s.undoing &= matches!(found, Found::Unknown(_));
             s.looked =
