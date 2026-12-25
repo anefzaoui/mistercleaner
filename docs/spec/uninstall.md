@@ -137,7 +137,8 @@ too (`crates/app/src/win32/uninstaller.rs`).
 |---|---|
 | Windows asked for permission: the answer was No, or none came | It wasn't started: Windows didn't get the permission |
 | It didn't start | Windows' error number |
-| It is open | Its window is to be followed; the button waits. "Don't wait for it" under it, also while it is being started |
+| It is open | Its window is to be followed, or looked for on the taskbar: Windows may not bring it to the front. The button waits. "Don't wait for it" under it, also while it is being started |
+| It is open, and the entry has been away for half a minute | The program is no longer in the list, but its uninstaller is still open; the list is read again. The button still waits, and "Don't wait for it" stays. An entry that is only written anew is back sooner, and one that comes back later is told as open again, with the list read again |
 | "Don't wait for it" was pressed | That Mister Cleaner no longer waits, and that it may still be open. The button is there again and the list is read again. The uninstaller isn't touched, and when it closes after all, the lines below are said |
 | Whether it has closed can't be seen (Windows gives nothing to follow, or the watching ended) | That, and the list is read again |
 | It has closed | The entry is read again, every 2 seconds for 10 minutes: many uninstallers go on in a copy of themselves |
