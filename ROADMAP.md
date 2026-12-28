@@ -178,7 +178,8 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
   - 🔄 On Windows 7 Mister Cleaner stays open while a screen reader or another program listens through UI Automation: an event Windows 7 refuses is left out and named in the log; to be run in the 64-bit Windows 7 test machine ([#345](https://github.com/anefzaoui/mistercleaner/issues/345))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
-    - 📋 Software drawing
+    - ✅ It says where to find the driver, what a virtual machine needs, and when Mister Cleaner can't run there yet
+    - 📋 Software drawing: the ways are [compared](docs/drawing-without-a-graphics-driver.md); recommended is Mesa's, downloaded only after the person agrees, once there are signed releases
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
