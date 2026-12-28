@@ -39,6 +39,8 @@ pub enum About {
     Unsaved,
     /// How starting with new settings went.
     NewStart,
+    /// Another version of Mister Cleaner was started while this one is open (#270).
+    OtherVersion,
 }
 
 /// What its button does.
@@ -90,6 +92,17 @@ impl Bar {
             None => self.waiting.push_back(n),
         }
         self.lines = None;
+    }
+
+    /// [`Bar::put`], and shown now, before those that wait: it answers what the person just did.
+    pub fn put_first(&mut self, n: Notice) {
+        let about = n.about;
+        self.put(n);
+        if let Some(at) = self.waiting.iter().position(|w| w.about == about)
+            && let Some(n) = self.waiting.remove(at)
+        {
+            self.waiting.push_front(n);
+        }
     }
 
     /// Say `text` first in the notice about `about`, so that it is seen with it and never cut off;
@@ -298,7 +311,11 @@ mod tests {
         bar.put(n(About::Unsaved, "c"));
         let texts: Vec<_> = bar.waiting().iter().map(|n| n.text.clone()).collect();
         assert_eq!(texts, ["a", "c"]);
-        bar.close(About::DataFolder);
-        assert_eq!(bar.waiting()[0].text, "c");
+        bar.put_first(n(About::OtherVersion, "d"));
+        bar.put_first(n(About::Unsaved, "e"));
+        let texts: Vec<_> = bar.waiting().iter().map(|n| n.text.clone()).collect();
+        assert_eq!(texts, ["e", "d", "a"]);
+        bar.close(About::Unsaved);
+        assert_eq!(bar.waiting()[0].text, "d");
     }
 }
