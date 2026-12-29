@@ -230,6 +230,10 @@ Phase E, the classic cleaner's features done properly:
     - 📋 Before databases are opened, the page names the file that keeps a set. When the plan keeps one (a read-only file, one kept in the cloud), it gives all its files the same reason, and a file that the item didn't list isn't shown
     - 📋 The change engine moves such a set whole or puts it back; until then every database file is refused. Which files came later, and which one has become a database, can be told right before the move, and so can what an item excludes and whether a browser's lock file is held
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
+    - 🔄 The browsers' rows that need an edit inside a file ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+      - ✅ The edits, on a checked copy of the file and tried on made-up databases: Download History, Last Download Location, Saved Form Information and Compact Databases for Chrome and Edge, Download History and Compact Databases for Firefox. No row uses them yet
+      - 📋 The change engine puts the checked copy in the file's place, with an undo; then these rows work
+      - 📋 Internet History and Cookies inside a database; Internet Explorer's Last Download Location, two registry values. Its Index.dat files (Windows holds them open) and Saved Passwords stay as they are
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
