@@ -564,7 +564,7 @@ dc9cef8baa3e8fa1 winapp2/Batman: Arkham City
 2b7aee82461dca23 winapp2/Battle.net
 cfdf807c09e509f9 winapp2/Be My Eyes
 e9dd03f186ba1730 winapp2/BeamNG.drive
-2447ffbd7ec8f762 winapp2/BiglyBT
+3a84a904aff0bc8d winapp2/BiglyBT
 8cb02a6fd72e3416 winapp2/BioShock Infinite
 af4df02868af2339 winapp2/Bitcoin
 b9a0657b11b13b55 winapp2/Bitdefender
@@ -909,7 +909,7 @@ a2bc7a9fdab018c6 winapp2/EA App
 dc66f021e54f2774 winapp2/EA Games Battlefield 2042 Screenshots
 2ad017e7466e6823 winapp2/EA Games Battlefield 5
 99ded3ae4235398c winapp2/ESET
-a822198c3c57031b winapp2/EVE Online
+ba87d2b8dfdc20cb winapp2/EVE Online
 08fa975198443c01 winapp2/EaseUS Data Recovery Wizard
 967fd1f7be1b1e76 winapp2/EaseUS MobiSaver
 dc378b0143c73b9a winapp2/EaseUS Partition Master
@@ -1559,7 +1559,7 @@ bfde7c9547b8d39f winapp2/Nexon Launcher
 c95cb14b9048cffc winapp2/Nextcloud
 93a9cf1b2cb4f485 winapp2/Nexus Mod Manager
 1f3548e13ff1d915 winapp2/Nexus Mods App
-409451b579997ff7 winapp2/Nicotine+
+56dbefd851fe9134 winapp2/Nicotine+
 8087a9edfb9b5cfc winapp2/Nikon Capture NX2
 3c6ad22d77a59e84 winapp2/Nikon ViewNX 2 Pic Viewer
 4b90277b34aa789f winapp2/Nitro PDF Reader
@@ -1694,7 +1694,7 @@ b5e805973db1ac81 winapp2/Pale Moon Web Browsing Cookies
 1066689d0239a8b6 winapp2/PerfectDisk
 52d89d6f56390ee5 winapp2/PhraseExpress
 6c9861dd3c105140 winapp2/PicView
-6aa2a117dc76b5d9 winapp2/Pidgin
+a7f388a3da50819a winapp2/Pidgin
 bdc6e99c381fb7df winapp2/Pinnacle Studio
 b6a0f75ff484be05 winapp2/Pioneer Rekordbox
 6ec42552606aec0a winapp2/Plague Inc: Evolved
@@ -1840,7 +1840,7 @@ a4d9b7ecf4c30e98 winapp2/Samsung Studio
 3bac23d0a4eb2ebc winapp2/Samsung Studio Plus
 7192f97f890dfbc0 winapp2/Samsung Update
 52e78830510540a6 winapp2/Sanctum
-aaa8fbcc4d58bdb3 winapp2/Scooter Software Beyond Compare
+e7f2400817754477 winapp2/Scooter Software Beyond Compare
 6b97e191c7329c84 winapp2/Screenpresso
 aa9e700d807613e5 winapp2/Scrivener
 41793a6ff43fdbc8 winapp2/ScummVM
@@ -1879,7 +1879,7 @@ c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 58fb350714480e3d winapp2/Snagit
 bd3461d0b41a2648 winapp2/Sniper: Ghost Warrior
 02101c6d036c6c3c winapp2/Soda PDF
-070b88268c31f22d winapp2/SoftEther VPN
+903638cfec2971d0 winapp2/SoftEther VPN
 da06a4aa3193d349 winapp2/Softube Central
 b9a710301f44fc3c winapp2/Software Informer
 cfdb2118aa9545e7 winapp2/Solid Edge
@@ -2170,7 +2170,7 @@ a4c58c75a4748481 winapp2/Windows Grep
 79e9c22ce49b2ba1 winapp2/Windows Image Acquisition
 a559621ccc6d7bc1 winapp2/Windows Installer
 d7b9dcf1fca723ac winapp2/Windows Lock Screen
-987342b833219516 winapp2/Windows Logs
+3b95853faa2e0d06 winapp2/Windows Logs
 aa205d38aaccd111 winapp2/Windows Mail
 b366e484046a844e winapp2/Windows Mail and Calendar
 074238c0deff7dc9 winapp2/Windows Media Extensions
@@ -2277,7 +2277,7 @@ bb525a337618aead winapp2/Zoner Photo Studio
 07482d1fbb3050bb winapp2/dupeGuru
 2dfa63792f9a90c7 winapp2/dvdcss
 7903163eb800c22e winapp2/eM Client
-11423ff66411af29 winapp2/eMule
+e277d5913338c11c winapp2/eMule
 f26664881b51cecd winapp2/gBurner
 66be0a8f4a6f59e1 winapp2/grepWin
 770df5ff004b13d0 winapp2/iFunbox
