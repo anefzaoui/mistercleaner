@@ -465,6 +465,8 @@ struct Fake {
     leaves: Leaves,
     virt: bool,
     ci: u32,
+    /// Windows' counters answer with clocks of 0, as some virtual machines do (#369).
+    zero_clocks: bool,
 }
 
 impl CpuSystem for Fake {
@@ -507,6 +509,24 @@ impl CpuSystem for Fake {
         true
     }
     fn clocks(&self) -> Option<(Vec<ClockSample>, bool)> {
+        if self.zero_clocks {
+            // Either factor can be 0: the nominal clock, or the percentage.
+            return Some((
+                vec![
+                    ClockSample {
+                        instance: "0,0".into(),
+                        percent: 150.0,
+                        nominal_mhz: 0.0,
+                    },
+                    ClockSample {
+                        instance: "0,1".into(),
+                        percent: 0.0,
+                        nominal_mhz: 3000.0,
+                    },
+                ],
+                self.build >= 9200,
+            ));
+        }
         let s = |i: &str, p: f64| ClockSample {
             instance: i.into(),
             percent: p,
@@ -535,6 +555,7 @@ fn fake(build: u32) -> Fake {
         leaves: intel(),
         virt: true,
         ci: 0,
+        zero_clocks: false,
     }
 }
 
@@ -686,6 +707,77 @@ fn windows_7_says_what_it_cannot_tell() {
     // The microcode from Windows 7's value.
     assert!(value(&p, "Microcode").starts_with("0x12F"));
     assert!(value(&p, "Current clock (average)").contains("GHz"));
+}
+
+/// A clock Windows reports as 0 is no clock (#369): the CPU page says "Not reported", no page
+/// shows "0 MHz", and the facts that are known (base clock, load) stay, at the start and while
+/// the page is live.
+#[test]
+fn a_zero_clock_is_not_reported_at_the_start_and_while_live() {
+    use crate::summary::{Basics, Cpu as GotCpu};
+    // "100 MHz" holds "0 MHz" as letters: look for a clock of zero as a value of its own.
+    fn zero_clock(p: &Page) -> Option<String> {
+        copy::pieces(p).into_iter().find_map(|(_, t)| {
+            let zero = t == "0 MHz"
+                || t.starts_with("0 MHz ")
+                || t.contains(", 0 MHz")
+                || t.contains("0 MHz average")
+                || t.contains("0 MHz fastest");
+            zero.then_some(t)
+        })
+    }
+    let mut sys = fake(26100);
+    sys.zero_clocks = true;
+    let mut f = cpu::read(&sys, &sys.leaves);
+    let check = |f: &cpu::CpuFacts, live: Option<&crate::live::Live>, when: &str| {
+        let p = cpu::page(f);
+        let text = copy::page_text(&p, false);
+        assert_eq!(zero_clock(&p), None, "{when}: {text}");
+        assert!(
+            text.contains("Current clock: Not reported"),
+            "{when}: {text}"
+        );
+        assert_eq!(value(&p, "Base clock"), "3.00 GHz", "{when}");
+        // The cores' clock column says it is missing, never "0 MHz".
+        let cores = p.sections.iter().find(|s| s.title == "Cores").unwrap();
+        let Item::Table(t) = &cores.items[0] else {
+            panic!()
+        };
+        let c = t.columns.iter().position(|c| c.title == "Clock").unwrap();
+        for row in &t.rows {
+            assert_eq!(row[c], "not reported", "{when}: {row:?}");
+        }
+        // The Summary keeps the base and max clocks, and shows the load while live.
+        let b = Basics::default();
+        let sum = crate::summary::page(&b, GotCpu::Read(f), live);
+        let stext = copy::page_text(&sum, false);
+        assert_eq!(zero_clock(&sum), None, "{when}: {stext}");
+        assert!(
+            stext.contains("Clock: 3.00 GHz base, 5.80 GHz max"),
+            "{when}: {stext}"
+        );
+    };
+    check(&f, None, "at the start");
+    let live = crate::live::Live {
+        clocks: vec![
+            ClockSample {
+                instance: "0,0".into(),
+                percent: 150.0,
+                nominal_mhz: 0.0,
+            },
+            ClockSample {
+                instance: "0,1".into(),
+                percent: 0.0,
+                nominal_mhz: 3000.0,
+            },
+        ],
+        loads: vec![("0,0".into(), 50.0)],
+        load: Some(50.0),
+        ..Default::default()
+    };
+    f.apply_live(&live);
+    check(&f, Some(&live), "while live");
+    assert_eq!(value(&cpu::page(&f), "Load"), "50 %");
 }
 
 #[test]

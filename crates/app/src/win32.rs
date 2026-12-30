@@ -626,6 +626,13 @@ pub fn title_bar_dark(h: &impl raw_window_handle::HasWindowHandle) -> Option<boo
     (r == 0).then_some(on != 0)
 }
 
+/// Whether Windows has an app mode to follow (Light or Dark for apps): Windows 10 (build 10240)
+/// and later. Windows 7 and 8 have none; a build that can't be read counts as one that has it.
+pub fn has_app_mode() -> bool {
+    let b = build_number();
+    b == 0 || b >= 10240
+}
+
 /// Whether Windows' apps are dark: `AppsUseLightTheme` is 0 under the user's Personalize key
 /// (Windows 10 and 11). Absent (Windows 7 and 8) or unreadable: light.
 pub fn apps_use_dark_theme() -> bool {

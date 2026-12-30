@@ -67,6 +67,9 @@ pub struct PageState {
     pub theme: theme::Choice,
     pub picked: Option<theme::Choice>,
     pub kept: crate::prefs::Kept,
+    /// Whether Windows has an app mode (Windows 10 and later): Options > Settings says what
+    /// Follow Windows looks like where there is none (#369).
+    pub has_app_mode: bool,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
@@ -90,6 +93,7 @@ impl Default for PageState {
             theme: theme::Choice::default(),
             picked: None,
             kept: crate::prefs::Kept::Yes,
+            has_app_mode: true,
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
         }
@@ -115,7 +119,9 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
-            } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
+            } else if let Some(c) =
+                options::options_page(ui, body, pg, st.theme, st.kept, st.has_app_mode)
+            {
                 st.theme = c;
                 st.picked = Some(c);
             }

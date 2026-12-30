@@ -10,7 +10,14 @@ use crate::theme::{self, Choice};
 use crate::widgets::fill_px;
 
 /// Draws the page, with the theme in use; the one just picked, if any.
-pub fn options_page(ui: &mut Ui, r: Rect, pg: Page, theme: Choice, kept: Kept) -> Option<Choice> {
+pub fn options_page(
+    ui: &mut Ui,
+    r: Rect,
+    pg: Page,
+    theme: Choice,
+    kept: Kept,
+    has_app_mode: bool,
+) -> Option<Choice> {
     match pg.id {
         "settings" => {
             heading(
@@ -19,7 +26,7 @@ pub fn options_page(ui: &mut Ui, r: Rect, pg: Page, theme: Choice, kept: Kept) -
                 pg.label,
                 "More settings come with the features they change.",
             );
-            return theme_picker(ui, r, theme, kept);
+            return theme_picker(ui, r, theme, kept, has_app_mode);
         }
         "about" => {
             heading(ui, r, pg.label, "");
@@ -84,7 +91,13 @@ fn will_hold(id: &str) -> &'static [&'static str] {
 /// applies at once (app.rs reads the choice every frame) and is kept for the next start
 /// (prefs.rs); when it can't be, a line under it says so. The one just picked, the one in use
 /// included: a theme this run was only started with is kept once it is picked.
-fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<Choice> {
+fn theme_picker(
+    ui: &mut Ui,
+    r: Rect,
+    mut choice: Choice,
+    kept: Kept,
+    has_app_mode: bool,
+) -> Option<Choice> {
     let mut picked = None;
     let t = theme::get();
     text::draw(
@@ -135,7 +148,7 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
     text::draw(
         ui,
         pos2(r.min.x + 16.0, r.min.y + 128.0),
-        "Follow Windows uses the app mode set in Windows' Personalization settings.",
+        follow_windows_note(has_app_mode),
         UI,
         t.text_dim,
         t.content_bg,
@@ -150,6 +163,16 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
         text::draw(ui, at, why, UI, t.text, t.content_bg);
     }
     picked
+}
+
+/// The line under Theme: what Follow Windows follows where Windows has an app mode (Windows 10
+/// and later), and what it looks like where there is none (#369).
+pub fn follow_windows_note(has_app_mode: bool) -> &'static str {
+    if has_app_mode {
+        "Follow Windows uses the app mode set in Windows' Personalization settings."
+    } else {
+        "This Windows has no app mode, so Follow Windows looks the same as Light."
+    }
 }
 
 /// Under a control whose choice can't be kept in this run, and while the last save failed.
@@ -172,5 +195,17 @@ mod tests {
             let built = ["settings", "about"].contains(&p.id);
             assert_eq!(will_hold(p.id).is_empty(), built, "{}", p.id);
         }
+    }
+
+    /// Windows 7 and 8 have no app mode: the line under Theme says what Follow Windows looks
+    /// like there (#369).
+    #[test]
+    fn follow_windows_says_what_it_does_where_windows_has_no_app_mode() {
+        let with = follow_windows_note(true);
+        assert!(with.contains("Personalization"), "{with}");
+        let without = follow_windows_note(false);
+        assert!(without.contains("no app mode"), "{without}");
+        assert!(without.contains("same as Light"), "{without}");
+        assert!(!without.contains("Personalization"), "{without}");
     }
 }

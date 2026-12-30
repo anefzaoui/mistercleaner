@@ -73,6 +73,7 @@ impl App {
             prefs: crate::prefs::Prefs::default(),
         };
         app.state.theme = choice;
+        app.state.has_app_mode = has_app_mode();
         let cause = if start.is_some() {
             "the command line or the last run"
         } else {
@@ -450,6 +451,17 @@ fn copy_requests(ctx: &egui::Context) {
             _ => true,
         })
     });
+}
+
+/// Whether Windows has an app mode to follow (Light or Dark for apps): Windows 10 and later.
+#[cfg(windows)]
+pub fn has_app_mode() -> bool {
+    crate::win32::has_app_mode()
+}
+
+#[cfg(not(windows))]
+pub fn has_app_mode() -> bool {
+    false
 }
 
 /// Whether Windows' apps are dark (light where Windows has no such setting).

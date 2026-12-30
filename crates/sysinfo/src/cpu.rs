@@ -90,6 +90,9 @@ pub struct CpuFacts {
     pub clocks: Vec<(Lp, f64)>,
     /// The clocks include boost (else they stop at the nominal clock).
     pub clocks_boost: bool,
+    /// Windows' counters gave samples, but every clock in them was 0 (some virtual machines):
+    /// no clock to show (#369).
+    pub clocks_all_zero: bool,
     /// Each logical processor's load, %, and all of them together: from the live samples.
     pub loads: Vec<(Lp, f64)>,
     pub load: Option<f64>,
@@ -139,14 +142,19 @@ pub fn instance_lp(s: &str) -> Option<Lp> {
 
 /// Reads every fact. `cpuid` answers on whichever processor runs it (the native reader), so the
 /// per-processor facts are read on threads pinned by `sys`.
-/// Each logical processor's clock from the counters' samples, and the nominal clock.
+/// Each logical processor's clock from the counters' samples, and the nominal clock. A clock of
+/// 0 is no clock (some virtual machines report it): it is left out, so no page shows "0 MHz"
+/// (#369).
 fn clocks_from(samples: &[ClockSample]) -> (Vec<(Lp, f64)>, Option<f64>) {
     let mut clocks = Vec::new();
     let mut nominal = None;
     for s in samples {
         if let Some(lp) = instance_lp(&s.instance) {
-            clocks.push((lp, s.nominal_mhz * s.percent / 100.0));
-            nominal.get_or_insert(s.nominal_mhz);
+            let mhz = s.nominal_mhz * s.percent / 100.0;
+            if s.nominal_mhz > 0.0 && mhz > 0.0 {
+                clocks.push((lp, mhz));
+                nominal.get_or_insert(s.nominal_mhz);
+            }
         }
     }
     clocks.sort_by_key(|c| c.0);
@@ -161,6 +169,9 @@ impl CpuFacts {
             if !clocks.is_empty() {
                 self.clocks = clocks;
                 self.nominal_mhz = nominal.or(self.nominal_mhz);
+                self.clocks_all_zero = false;
+            } else if self.clocks.is_empty() {
+                self.clocks_all_zero = true;
             }
         }
         let mut loads: Vec<(Lp, f64)> = live
@@ -203,9 +214,11 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
         }
     }
     let (mut clocks, mut clocks_boost, mut nominal) = (Vec::new(), false, None);
+    let mut clocks_all_zero = false;
     if let Some((samples, boost)) = sys.clocks() {
         clocks_boost = boost;
         (clocks, nominal) = clocks_from(&samples);
+        clocks_all_zero = clocks.is_empty() && !samples.is_empty();
     }
     let str_value = |name: &str| match sys.reg(PROCESSOR_KEY, name) {
         Some(RegValue::Str(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
@@ -230,6 +243,7 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
         threads,
         clocks,
         clocks_boost,
+        clocks_all_zero,
         nominal_mhz: nominal,
         reg_name: str_value("ProcessorNameString"),
         reg_identifier: str_value("Identifier"),
@@ -625,10 +639,12 @@ pub fn page(f: &CpuFacts) -> Page {
     });
     let all: Vec<f64> = f.clocks.iter().map(|c| c.1).collect();
     if all.is_empty() {
-        s = s.row(Row::missing(
-            "Current clock",
-            "Windows' performance counters didn't answer",
-        ));
+        let why = if f.clocks_all_zero {
+            "Not reported by Windows' performance counters"
+        } else {
+            "Windows' performance counters didn't answer"
+        };
+        s = s.row(Row::missing("Current clock", why));
     } else {
         let avg = all.iter().sum::<f64>() / all.len() as f64;
         let max = all.iter().cloned().fold(0.0, f64::max);
@@ -747,8 +763,8 @@ pub fn page(f: &CpuFacts) -> Page {
                     r.push(format!("x{:.1}", c / bus));
                 }
                 None => {
-                    r.push("not read".into());
-                    r.push("not read".into());
+                    r.push("not reported".into());
+                    r.push("not reported".into());
                 }
             }
             k.resize(r.len(), None);
@@ -1345,6 +1361,11 @@ pub fn summary(f: &CpuFacts) -> Vec<Row> {
     }
     if !clock.is_empty() {
         rows.push(Row::new("Clock", clock.join(", ")));
+    } else if f.clocks_all_zero {
+        rows.push(Row::missing(
+            "Clock",
+            "Not reported by Windows' performance counters",
+        ));
     }
     if let Some(l) = f.load {
         rows.push(Row::new("Load", format!("{l:.0} %")).bar(l as f32 / 100.0));

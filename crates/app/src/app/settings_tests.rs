@@ -959,6 +959,24 @@ fn the_registry_fix_is_off() {
     }
 }
 
+/// On a Windows without an app mode (Windows 7 and 8), Options > Settings says that Follow
+/// Windows looks the same as Light (#369).
+#[test]
+fn follow_windows_says_it_looks_like_light_where_windows_has_no_app_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    w.app.state.has_app_mode = true;
+    let with = w.drawn();
+    assert!(
+        with.contains("Follow Windows uses the app mode set in Windows' Personalization settings."),
+        "{with}"
+    );
+    w.app.state.has_app_mode = false;
+    let without = w.drawn();
+    assert!(without.contains("same as Light"), "{without}");
+    assert!(!without.contains("Personalization"), "{without}");
+}
+
 /// About says which version this is, and where its source is.
 #[test]
 fn about_names_the_version_the_licence_and_the_source() {

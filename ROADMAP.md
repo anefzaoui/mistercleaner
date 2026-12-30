@@ -37,6 +37,7 @@ changelog says.
   - 🔄 The new design on Summary, Operating System, CPU, RAM and Motherboard: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (the other categories next)
   - 🔄 Every item it lists shows its own icon, through the shared icon layer ([#87](https://github.com/anefzaoui/mistercleaner/issues/87)): the Summary's adapters, drives and drive letters and the processor so far
   - 🔄 Every item shows its values, read again each second while the page is open: drives' free space, memory in use and committed, the cores' clocks and loads, the graphics adapters' load, memory and temperature, connections' speeds and rates, the battery's charge, the time since start (Summary, CPU, Operating System and RAM so far)
+    - ✅ A clock Windows gives as 0 (some virtual machines) is left out, never shown as "0 MHz": the CPU page says "Not reported", the cores' table marks it missing, and the Summary keeps the base clock and the load ([#369](https://github.com/anefzaoui/mistercleaner/issues/369))
   - 🔄 Operating System, RAM and Motherboard with every detail: edition, build, activation, Secure Boot, TPM, BitLocker, virtualization-based security, languages, runtimes, page files and updates; memory use, slots, channels and each module; the board, firmware, chipset, PCI devices with their own icons, slots and ports
     - ✅ Their readers in `mcl-sysinfo`, each field saying why when a Windows or a firmware lacks it, tested on random and damaged input
     - ✅ Windows' side in `win32.rs`: the registry in both views, the firmware's tables, SetupAPI's PCI devices, WMI through one helper with a time limit, all in DLLs Windows 7 has
@@ -138,6 +139,7 @@ changelog says.
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date (again on 2026-12-22, each status checked against the code)
 - 🔄 Dark mode for the whole app (follow Windows, light, dark), kept for the next start ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
   - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
+  - ✅ Where Windows has no app mode (Windows 7 and 8), Options > Settings says that Follow Windows looks the same as Light ([#369](https://github.com/anefzaoui/mistercleaner/issues/369))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
     - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
